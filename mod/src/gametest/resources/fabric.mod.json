@@ -1,0 +1,13 @@
+{
+	"schemaVersion": 1,
+	"id": "obsidiancore-test",
+	"version": "1.0.0",
+	"name": "Obsidian Core tests",
+	"environment": "client",
+	"entrypoints": {
+		"fabric-client-gametest": ["io.github.wojtacho.obsidian.test.ObsidianCoreClientTest"]
+	},
+	"depends": {
+		"obsidiancore": "*"
+	}
+}

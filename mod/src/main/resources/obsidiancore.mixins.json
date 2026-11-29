@@ -1,0 +1,16 @@
+{
+	"required": true,
+	"package": "io.github.wojtacho.obsidian.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"client": [
+		"AbstractSignRendererMixin",
+		"BlockEntityRenderDispatcherMixin",
+		"MinecraftMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	},
+	"overwrites": {
+		"requireAnnotations": true
+	}
+}

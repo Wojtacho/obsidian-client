@@ -1,0 +1,25 @@
+{
+	"schemaVersion": 1,
+	"id": "obsidiancore",
+	"version": "${version}",
+	"name": "Obsidian Core",
+	"description": "Small client-side optimizations from Obsidian Client: skips sign text you can't read, the hidden side of signs, and far-away decorative block entities. Works alongside Sodium, Lithium and ImmediatelyFast.",
+	"authors": ["Wojtacho"],
+	"contact": {
+		"homepage": "https://github.com/Wojtacho/obsidian-client",
+		"sources": "https://github.com/Wojtacho/obsidian-client",
+		"issues": "https://github.com/Wojtacho/obsidian-client/issues"
+	},
+	"license": "MIT",
+	"icon": "assets/obsidiancore/icon.png",
+	"environment": "client",
+	"entrypoints": {
+		"client": ["io.github.wojtacho.obsidian.ObsidianCore"]
+	},
+	"mixins": ["obsidiancore.mixins.json"],
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.3",
+		"java": ">=25"
+	}
+}

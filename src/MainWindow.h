@@ -1,88 +1,64 @@
 #pragma once
 
-#include "Account.h"
-#include "GameInstaller.h"
-#include "Settings.h"
-
+#include <QImage>
 #include <QMainWindow>
-#include <atomic>
 
-class QCheckBox;
-class QComboBox;
+class AppCore;
+class Backdrop;
+class BrowsePage;
+class HomePage;
+class InstancePage;
+class LibraryPage;
 class QLabel;
-class QLineEdit;
-class QPlainTextEdit;
-class QProcess;
 class QProgressBar;
 class QPushButton;
-class QSpinBox;
+class QStackedWidget;
+class QTimer;
+class QToolButton;
+class SettingsPage;
 
+// Frameless main window: the art backdrop fills the whole window and the title
+// bar (logo, navigation, account, window buttons) is drawn by the launcher.
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
     explicit MainWindow(QWidget* parent = nullptr);
-    ~MainWindow() override;
 
 protected:
     void closeEvent(QCloseEvent* e) override;
+    void resizeEvent(QResizeEvent* e) override;
+    void changeEvent(QEvent* e) override;
 
 private:
-    QWidget* buildPlayTab();
-    QWidget* buildSettingsTab();
-    void saveSettingsFromUi();
+    enum Page { Home, Library, Browse, Settings, InstanceView };
+    void navigate(Page p);
+    void openInstance(const QString& id);
+    void openBrowse(const QString& instanceId);
+    void createInstance();
+    void openAccounts();
+    void refreshTopBar();
+    void refreshAvatar();
+    void toggleMaximized();
+    void toast(const QString& text);
+    void placeToast();
 
-    // accounts
-    void refreshAccountsUi();
-    void onAccountSelected(int index);
-    void addMicrosoftAccount();
-    void addOfflineAccount();
-    void removeAccount();
-    void applyUsername();
-    void changeMicrosoftName();
-    void storeAccount(int index, const Account& acc);
-
-    // versions
-    void refreshVersions();
-    void populateVersions();
-
-    // launching
-    void onPlayClicked();
-    void startGame(const LaunchCommand& cmd);
-    void setBusy(bool busy);
-    void appendLog(const QString& text);
-    void handleGameOutput(const QString& chunk);
-    void setStatus(const QString& stage, int done, int total);
-
-    LauncherSettings m_settings;
-    AccountStore m_accounts;
-    QList<VersionEntry> m_remote;
-    QList<VersionEntry> m_installed;
-    QHash<QString, VersionEntry> m_manifest;
-    std::atomic_bool m_cancel{false};
-    bool m_busy = false;
-    QProcess* m_process = nullptr;
-    QString m_outBuf;
-
-    // play tab
-    QComboBox* m_accountBox;
-    QLineEdit* m_usernameEdit;
-    QPushButton* m_usernameBtn;
-    QPushButton* m_removeBtn;
-    QLabel* m_accountInfo;
-    QComboBox* m_versionBox;
-    QCheckBox* m_cbReleases;
-    QCheckBox* m_cbSnapshots;
-    QCheckBox* m_cbOld;
-    QCheckBox* m_cbInstalled;
-    QPlainTextEdit* m_log;
-    QProgressBar* m_progress;
-    QLabel* m_status;
-    QPushButton* m_playBtn;
-
-    // settings tab
-    QLineEdit* m_gameDirEdit;
-    QLineEdit* m_javaEdit;
-    QSpinBox* m_memorySpin;
-    QLineEdit* m_jvmArgsEdit;
-    QLineEdit* m_clientIdEdit;
+    AppCore* m_core;
+    Backdrop* m_backdrop;
+    QStackedWidget* m_stack;
+    HomePage* m_home;
+    LibraryPage* m_library;
+    InstancePage* m_instance;
+    BrowsePage* m_browse;
+    SettingsPage* m_settings;
+    QList<QPushButton*> m_nav;
+    QToolButton* m_avatar;
+    QPushButton* m_maxButton;
+    QWidget* m_taskPill;
+    QLabel* m_taskLabel;
+    QProgressBar* m_taskBar;
+    QWidget* m_runPill;
+    QLabel* m_runLabel;
+    QString m_runId;
+    QLabel* m_toast;
+    QTimer* m_toastTimer;
 };

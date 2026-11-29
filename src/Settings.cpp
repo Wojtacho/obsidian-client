@@ -8,6 +8,11 @@ QString LauncherSettings::defaultGameDir()
     return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/minecraft";
 }
 
+QString LauncherSettings::instancesDir()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/instances";
+}
+
 void LauncherSettings::load()
 {
     QSettings s(QSettings::IniFormat, QSettings::UserScope, "ObsidianClient", "settings");
@@ -16,11 +21,6 @@ void LauncherSettings::load()
     memoryMb = s.value("memoryMb", 4096).toInt();
     extraJvmArgs = s.value("extraJvmArgs").toString();
     clientId = s.value("clientId").toString();
-    showReleases = s.value("showReleases", true).toBool();
-    showSnapshots = s.value("showSnapshots", false).toBool();
-    showOld = s.value("showOld", false).toBool();
-    showInstalled = s.value("showInstalled", true).toBool();
-    lastVersion = s.value("lastVersion").toString();
 }
 
 void LauncherSettings::save() const
@@ -31,9 +31,4 @@ void LauncherSettings::save() const
     s.setValue("memoryMb", memoryMb);
     s.setValue("extraJvmArgs", extraJvmArgs);
     s.setValue("clientId", clientId);
-    s.setValue("showReleases", showReleases);
-    s.setValue("showSnapshots", showSnapshots);
-    s.setValue("showOld", showOld);
-    s.setValue("showInstalled", showInstalled);
-    s.setValue("lastVersion", lastVersion);
 }

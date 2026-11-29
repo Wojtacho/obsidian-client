@@ -178,7 +178,7 @@ bool extractNatives(const QString& jar, const QString& dest, const QStringList& 
 // ---------------------------------------------------------------------------
 
 GameInstaller::GameInstaller(LaunchRequest req, LogFn log, ProgressFn progress, const std::atomic_bool* cancel)
-    : m_req(std::move(req)), m_root(m_req.gameDir), m_log(std::move(log)),
+    : m_req(std::move(req)), m_root(m_req.rootDir.isEmpty() ? m_req.gameDir : m_req.rootDir), m_log(std::move(log)),
       m_progress(std::move(progress)), m_cancel(cancel)
 {
 }
@@ -240,6 +240,11 @@ bool GameInstaller::resolveVersion(const QString& id, QJsonObject& out, QString&
     }
     const QString dir = versionsDir() + "/" + id;
     const QString path = dir + "/" + id + ".json";
+    if (m_req.manifest.isEmpty() && !QFileInfo::exists(path)) {
+        QString e;
+        for (const auto& v : fetchManifest(e))
+            m_req.manifest.insert(v.id, v);
+    }
     const VersionEntry entry = m_req.manifest.value(id);
 
     bool need = !QFileInfo::exists(path);
@@ -280,7 +285,7 @@ bool GameInstaller::resolveVersion(const QString& id, QJsonObject& out, QString&
         QJsonObject parent;
         if (!resolveVersion(v["inheritsFrom"].toString(), parent, err, depth + 1))
             return false;
-        const bool ownJar = v.contains("jar") || v["downloads"].toObject().contains("client")
+        const bool ownJar = v.contains("jar") || v.value("downloads").toObject().contains("client")
                             || QFileInfo::exists(dir + "/" + id + ".jar");
         if (!ownJar)
             jarId = parent["_jarId"].toString();
@@ -577,7 +582,7 @@ bool GameInstaller::prepare(LaunchCommand& out, QString& err)
         {"version_type", v["type"].toString("release")},
         {"natives_directory", nativesDir},
         {"launcher_name", "ObsidianClient"},
-        {"launcher_version", "1.0"},
+        {"launcher_version", "2.0"},
         {"classpath", classpath.join(':')},
         {"classpath_separator", ":"},
         {"library_directory", librariesDir()},

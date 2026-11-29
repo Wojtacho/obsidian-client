@@ -1,0 +1,7 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+    <qresource prefix="/">
+        <!-- Built from mod/ with ./gradlew build, then copied here -->
+        <file alias="mods/obsidian-core.jar">obsidian-core.jar</file>
+    </qresource>
+</RCC>

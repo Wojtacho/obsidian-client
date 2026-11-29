@@ -24,7 +24,8 @@ struct VersionEntry {
 
 struct LaunchRequest {
     QString versionId;
-    QString gameDir;
+    QString rootDir;       // shared files: versions, libraries, assets, Java runtimes
+    QString gameDir;       // the instance folder (saves, mods, options.txt)
     QString javaPath;      // empty = automatic
     int memoryMb = 4096;
     QString extraJvmArgs;
