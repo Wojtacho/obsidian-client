@@ -73,3 +73,7 @@ Run the Fabric / Forge / NeoForge installer with **Install client** and point it
 | `src/GameInstaller.*` | Version manifest, version JSON resolution (`inheritsFrom`), libraries, natives, assets, Java runtime, command line |
 | `src/Http.*` | Blocking HTTP helpers and the parallel downloader |
 | `src/Account.*`, `src/Settings.*` | Persistence |
+
+## License
+
+MIT, see [LICENSE](LICENSE).
