@@ -5,7 +5,16 @@
 	"client": [
 		"AbstractSignRendererMixin",
 		"BlockEntityRenderDispatcherMixin",
-		"MinecraftMixin"
+		"MinecraftMixin",
+		"TitleScreenMixin",
+		"TitleScreenFadeMixin",
+		"LoadingOverlayMixin",
+		"BlocksMixin",
+		"BlockStateBaseMixin",
+		"BootstrapMixin",
+		"WindowHandoffMixin",
+		"BackendLibraryMixin",
+		"RenderSystemMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

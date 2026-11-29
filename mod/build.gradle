@@ -18,6 +18,22 @@ fabricApi {
 	}
 }
 
+loom {
+	accessWidenerPath = file("src/main/resources/obsidiancore.accesswidener")
+}
+
+// The account menu talks to the native app; the tests use the locally built one with throw-away data.
+loom {
+	runs {
+		clientGameTest {
+			vmArg "-Dobsidian.app=${rootDir}/../build/ObsidianClient"
+			vmArg "-Dobsidian.instanceDir=${buildDir}/run/test-instance"
+			environmentVariable "XDG_DATA_HOME", "${buildDir}/run/xdg/data"
+			environmentVariable "XDG_CONFIG_HOME", "${buildDir}/run/xdg/config"
+		}
+	}
+}
+
 dependencies {
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
 	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
@@ -46,3 +62,15 @@ jar {
 		rename { "LICENSE_obsidian-core" }
 	}
 }
+
+// The early-window Java agent: only the dependency-free early/ classes, run before Fabric starts.
+tasks.register('earlyJar', Jar) {
+	archiveFileName = 'obsidian-early.jar'
+	from(sourceSets.main.output) {
+		include 'io/github/wojtacho/obsidian/early/Agent*'
+	}
+	manifest {
+		attributes 'Premain-Class': 'io.github.wojtacho.obsidian.early.Agent'
+	}
+}
+tasks.named('build') { dependsOn 'earlyJar' }

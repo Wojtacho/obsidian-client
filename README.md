@@ -1,120 +1,130 @@
 # Obsidian Client
 
-A free, open-source Minecraft: Java Edition launcher for Linux, written in C++17 / Qt 6.
+Minecraft: Java Edition **26.3**, optimized, with no launcher. Open Obsidian Client and Minecraft starts.
+Linux, C++17 / Qt 6 plus a Fabric mod.
 
-Obsidian Client signs you in with your Microsoft account, downloads the official game files from Mojang's servers,
-and launches the game. Its one-click optimized mode installs Fabric with performance mods
-(Sodium, Lithium, …) for better FPS. Obsidian Client does not modify or redistribute Minecraft game files and
-contains no cheating features. You need to own Minecraft: Java Edition to play online.
+Obsidian Client runs Minecraft 26.3 on Fabric with performance mods (Sodium, Lithium, FerriteCore, ImmediatelyFast,
+Entity Culling, Dynamic FPS, Krypton, BadOptimizations, Mod Menu) and its own mod, **Obsidian Core**. Game files are
+downloaded from Mojang's servers on your PC; nothing from Mojang is changed on disk or redistributed. All
+modifications happen inside the game while it runs, the way every Fabric mod works. There are no cheating features.
+You need to own Minecraft: Java Edition to play online.
 
 > Obsidian Client is not an official Minecraft product and is not approved by or associated with Mojang or Microsoft.
 
-### Features
+## How it works
 
-* **Clean, full-window design**: custom title bar with built-in navigation and window buttons, a full-bleed launch
-  screen and large instance cards. Instance art is generated pixel-art scenery (no game assets are bundled) and is
-  replaced by your newest in-game screenshot once you have one.
-* **Obsidian 26.3**: a one-click, optimized Minecraft 26.3 instance on Fabric with Sodium, Lithium, FerriteCore,
-  ImmediatelyFast, Entity Culling, Dynamic FPS, Krypton, BadOptimizations and Mod Menu. Mods are downloaded from
-  Modrinth and kept up to date automatically every time you press Play.
-* **Obsidian Core**: Obsidian Client's own Fabric mod (source in [`mod/`](mod)), bundled with the launcher and
-  installed into Obsidian 26.3. It skips sign text too far away to read (32 blocks), skips the side of a sign that
-  faces away from you, draws ordinary block entities (chests, banners, heads, …) up to 48 instead of 64 blocks, and
-  shows "Obsidian Client" in the window title. Settings live in `config/obsidiancore.json`.
-* **Desktop shortcuts that start the game directly**: *Create desktop shortcut* in an instance's ⋯ menu (or
-  `ObsidianClient --create-shortcut <instance>`) adds a launcher-free shortcut. Clicking it shows a loading window
-  within ~0.1 s and starts Java from the saved command line (no network, no file checks); the window disappears as
-  soon as Minecraft opens its own. The first start also records a Java AOT cache (that start is slower, about 20 s);
-  afterwards Minecraft's window appears about 20% sooner (8.7 s → 6.7 s on the test machine).
-* **Custom instances**: any Minecraft version (releases or snapshots), Vanilla or Fabric, each with its own worlds,
-  settings and only the mods you choose.
-* **Browse mods**: search Modrinth from inside the launcher; required dependencies are installed automatically and
-  only builds compatible with the instance's version are shown.
-* **Mod management**: see every mod with its icon and version, enable/disable with a toggle, remove, add .jar files
-  from disk or by drag-and-drop.
-* **Accounts**: Microsoft login (device code → Xbox Live → Minecraft, auto refresh), offline accounts, username
-  changer (offline rename or real Minecraft name change).
-* **Live logs**, playtime tracking, automatic Java runtime per version (Java 8 / 17 / 21 / 25 …).
+* **No launcher window.** Running `ObsidianClient` starts Minecraft straight away. The finished Java command line is
+  saved after the first start, so normal starts make no network requests and do no file checks.
+* **Accounts are chosen in Minecraft's main menu.** Obsidian Core adds an **Account** button (top left of the title
+  screen): pick a saved account, add an offline username, or sign in with Microsoft. Switching accounts restarts the
+  game (a few seconds). On the very first start you play offline under your system user name.
+* **Faster start-up** (measured on a Ryzen 5 3600 / RTX 4060 Ti, averages of 4–8 starts):
+
+  | | Minecraft window | Main menu usable |
+  |---|---|---|
+  | Plain Minecraft 26.3 + the same mods | 8.5 s | 14.3 s |
+  | Obsidian Client (Vulkan) | **0.8 s** (early window) | 9.2 s |
+
+  Where the time comes from (each measured on its own):
+  * **Early window (Vulkan):** a tiny Java agent (`obsidian-early.jar`) opens Minecraft's window with Minecraft's own
+    loading screen and icon about 0.7 s after Java starts, before Fabric even runs. It calls the same `libSDL3.so`
+    Minecraft uses (no LWJGL: two LWJGL copies sharing SDL crash), keeps the window responsive while the game loads,
+    and Minecraft takes the very same window over (`WindowHandoffMixin`), so it never closes or moves. With the
+    OpenGL backend the window opens from Fabric's preLaunch instead (~2.8 s). Turn it off with `"earlyWindow": false`.
+  * **No artificial loading delays (≈ 1.6 s):** when loading is done, vanilla keeps the Mojang logo up for another
+    second, fades it out over one more second and then fades the menu in. Obsidian Core shows the menu at once.
+  * **Block shape caches on all CPU cores:** Minecraft precomputes collision/face data for all ~35,500 block states
+    one by one on the main thread; Obsidian Core builds them in parallel right after bootstrap (≈ 0.2 s saved; small,
+    within measurement noise), then lets Minecraft's own code (and FerriteCore/Lithium hooks) finish them as usual. A debug mode
+    (`-Dobsidian.verifyBlockCaches=true`) rebuilds every cache the normal way and compares: 0 differences.
+  * **Java 25 AOT class cache (≈ 1.2 s to the window):** recorded on the first start (that start is slower, about
+    20 s) and built after the game closes. The cache's recorded method profiles are *not* replayed: that made this
+    Java build crash in its JIT compiler about once in 20 starts.
+* **Updates in the background.** After the game closes, Fabric and the optimization mods are updated from Modrinth;
+  the updates apply on the next start.
+* The only windows Obsidian Client shows itself are a progress bar while files are downloaded (first start, updates)
+  and an error message if the game crashes.
+
+### Obsidian Core
+
+Obsidian Client's own Fabric mod (source in [`mod/`](mod)), bundled with the app:
+
+* faster start-up (see above): early window, parallel block shape caches, no loading-screen delays
+* skips sign text further than 32 blocks away (unreadable anyway) and the side of a sign facing away from you
+* draws ordinary block entities (chests, banners, heads, …) up to 48 instead of 64 blocks
+* the **Account** menu on the title screen
+* "Obsidian Client" in the window title
+
+Settings: `config/obsidiancore.json` in the game folder.
 
 ## Build
 
-Dependencies (Arch/CachyOS): `qt6-base qt6-svg libzip` (plus `qt6-imageformats` for WebP mod icons)
+Dependencies (Arch / CachyOS): `qt6-base qt6-svg libzip`
 
 ```sh
-mkdir -p build && cd build
-qmake6 ..
-make -j$(nproc)
-./ObsidianClient
+mkdir build && cd build
+qmake6 .. && make
+./ObsidianClient --install   # adds "Obsidian Client" to the app menu and the desktop
+./ObsidianClient             # play
 ```
 
 ### Building Obsidian Core
 
-The launcher embeds `resources/obsidian-core.jar`. After changing the mod:
+The app embeds `resources/obsidian-core.jar`. After changing the mod:
 
 ```sh
 cd mod
 ./gradlew build                 # needs Java 25+
-./gradlew runClientGameTest     # optional: in-game tests (opens a Minecraft window)
+./gradlew runClientGameTest     # optional: in-game tests (opens a Minecraft window; needs ../build/ObsidianClient)
 cp build/libs/obsidian-core-*.jar ../resources/obsidian-core.jar
 ```
 
 ## Microsoft login setup (one time)
 
-Microsoft requires every launcher to use its **own** Azure app registration:
+Microsoft login needs an Azure app ID that Microsoft has approved for the Minecraft API
+([review form](https://aka.ms/mce-reviewappid)). Until then, offline accounts work for singleplayer and offline-mode
+servers.
 
-1. Go to <https://portal.azure.com> → **Microsoft Entra ID** → **App registrations** → **New registration**.
-   * Name: anything (e.g. `Obsidian Client`)
-   * Supported account types: **Personal Microsoft accounts only**
-   * Redirect URI: leave empty
-2. Open the app → **Authentication** → set **Allow public client flows** to **Yes** → Save.
-3. Copy the **Application (client) ID** and paste it into the launcher under **Settings → Azure client ID**.
-4. New app IDs must be approved by Mojang/Microsoft before they can use the Minecraft API.
-   Submit the form at <https://aka.ms/mce-reviewappid>. Until it is approved, signing in to Microsoft
-   works but the Minecraft step fails with HTTP 403 ("Invalid app registration").
+1. Register an app at https://portal.azure.com → *App registrations* (account type: *Personal Microsoft accounts
+   only*), enable *Allow public client flows*, and submit the review form.
+2. Once approved: `ObsidianClient --set-client-id <application id>`
+3. In Minecraft: **Account → Sign in with Microsoft**, open the page, type the code.
 
-Then click **Add Microsoft…**. A code is shown and copied to your clipboard; enter it on the page that opens.
+## Command line
 
-## Offline accounts
-
-**Add offline…** creates a local account for singleplayer and offline-mode/LAN servers. The UUID is derived
-from the name the same way vanilla servers do it, so renaming an offline account gives you a new player identity
-(new inventory) in existing worlds.
-
-## Instances
-
-Every instance is a folder in `~/.local/share/ObsidianClient/instances/<name>/` that acts as its own `.minecraft`
-(saves, mods, options, screenshots). Game versions, libraries, assets and Java runtimes are shared between instances
-so nothing is downloaded twice.
+| Command | |
+|---|---|
+| `ObsidianClient` | start Minecraft 26.3 |
+| `ObsidianClient --install` | app menu + desktop shortcut |
+| `ObsidianClient --set-client-id <id>` | Azure app ID for Microsoft login |
+| `ObsidianClient --account list\|select\|add-offline\|remove\|microsoft` | used by the in-game Account menu (JSON output, never prints tokens) |
+| `OBSIDIAN_TRACE=1` | print start-up timings |
+| `OBSIDIAN_NO_AOT=1` | start without the AOT cache |
 
 ## Files
 
-| Path | Contents |
-|------|----------|
-| `~/.config/ObsidianClient/settings.ini` | Settings |
-| `~/.local/share/ObsidianClient/accounts.json` | Accounts and tokens (mode 600) |
-| `~/.local/share/ObsidianClient/instances/` | One folder per instance (worlds, mods, settings) |
-| `~/.local/share/ObsidianClient/minecraft/` | Shared files: versions, libraries, assets, Java runtimes |
+| What | Where |
+|---|---|
+| Game files (versions, libraries, assets, Java) | `~/.local/share/ObsidianClient/minecraft` |
+| The game folder (worlds, mods, options, logs) | `~/.local/share/ObsidianClient/instances/obsidian` |
+| Accounts (mode 600) | `~/.local/share/ObsidianClient/accounts.json` |
+| Settings (memory, Java path, client ID) | `~/.config/ObsidianClient/settings.conf` |
 
 ## Source layout
 
 | File | Purpose |
 |------|---------|
-| `src/MainWindow.*` | Frameless window: art backdrop, title bar with navigation and window buttons, toasts |
-| `src/HomeLibrary.cpp` | Home launch screen (selected instance + card row) and Library grid |
-| `src/QuickPlay.*` | `--play` mode for desktop shortcuts: instant loading window, saved command line, AOT cache |
-| `mod/` | Obsidian Core Fabric mod (mixins, config, in-game tests) |
-| `src/Art.*` | Generated pixel-art backgrounds, screenshot art, cover scaling |
-| `src/InstancePage.cpp` | Instance page: mods list, toggles, drag-and-drop, live logs |
-| `src/BrowseSettings.cpp` | Modrinth browser and Settings page |
-| `src/Dialogs.cpp`, `src/MsLoginDialog.*` | Accounts, new instance and Microsoft login dialogs |
-| `src/AppCore.*` | App state, launch pipeline (auth → Fabric → mods → game files → Java) |
-| `src/Modrinth.*` | Modrinth API (search, versions, dependency-aware install) and Fabric meta API |
-| `src/Instance.*` | Instances on disk, reading mod metadata/icons from jars |
+| `src/main.cpp` | Command dispatch |
+| `src/Game.*` | Starting the game: saved command line, AOT cache, restarts, background updates, download/error windows |
+| `src/Accounts.*` | `--account` commands for the in-game menu |
 | `src/GameInstaller.*` | Version JSONs (`inheritsFrom`), libraries, natives, assets, Java runtime, command line |
-| `src/GameSession.*` | Running game process and readable log |
-| `src/MicrosoftAuth.*` | Microsoft → Xbox → Minecraft authentication, refresh, name change |
-| `src/Theme.*`, `src/Widgets.*` | Obsidian theme, icons, flow layout, toggle switch, image cache |
-| `src/Http.*`, `src/Account.*`, `src/Settings.*` | Networking, downloader, persistence |
+| `src/Modrinth.*` | Optimization mods from Modrinth (with dependencies) and the Fabric meta API |
+| `src/Instance.*` | The game folder and its mod list |
+| `src/MicrosoftAuth.*` | Microsoft → Xbox → Minecraft authentication and refresh |
+| `src/Http.*`, `src/Account.*`, `src/Settings.*`, `src/Common.*` | Networking, downloader, persistence |
+| `mod/` | Obsidian Core (Fabric mod: mixins, account menu, in-game tests) |
+
+The earlier launcher with a full UI (library, mod browser, custom instances) is on the `launcher-ui` branch.
 
 ## License
 

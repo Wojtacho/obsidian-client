@@ -22,6 +22,7 @@ public class ObsidianCoreClientTest implements FabricClientGameTest {
 
 	@Override
 	public void runTest(ClientGameTestContext context) {
+		testAccountMenu(context);
 		try (TestSingleplayerContext world = context.worldBuilder().create()) {
 			world.getServer().runCommand("setblock 0 -60 5 oak_sign[rotation=0]{front_text:{messages:[\"FRONT\",\"\",\"\",\"\"]},back_text:{messages:[\"BACK\",\"\",\"\",\"\"]}}");
 			world.getServer().runCommand("setblock 4 -60 5 chest");
@@ -56,6 +57,41 @@ public class ObsidianCoreClientTest implements FabricClientGameTest {
 				check(title.startsWith("Obsidian Client "), "window title is branded: \"" + title + "\"");
 			});
 		}
+	}
+
+	private static void testAccountMenu(ClientGameTestContext context) {
+		context.runOnClient(mc -> {
+			try {
+				java.nio.file.Files.createDirectories(java.nio.file.Path.of(System.getProperty("obsidian.instanceDir")));
+			} catch (java.io.IOException e) {
+				throw new AssertionError(e);
+			}
+		});
+		context.setScreen(net.minecraft.client.gui.screens.TitleScreen::new);
+		context.waitTicks(10);
+		context.takeScreenshot("obsidian-title-screen");
+		context.clickScreenButton("Account: " + context.computeOnClient(mc -> mc.getUser().getName()));
+		context.waitForScreen(io.github.wojtacho.obsidian.account.AccountScreen.class);
+		context.waitTicks(40); // the account list loads from the app
+		context.takeScreenshot("obsidian-account-screen");
+
+		var list = io.github.wojtacho.obsidian.account.AppBridge.command("add-offline", "TestPlayer").join();
+		check(list == null, "app added an offline account (" + list + ")");
+		var accounts = io.github.wojtacho.obsidian.account.AppBridge.list().join();
+		check(accounts.accounts().stream().anyMatch(a -> a.username().equals("TestPlayer")),
+				"account list from the app contains TestPlayer");
+		String bad = io.github.wojtacho.obsidian.account.AppBridge.command("add-offline", "no spaces!").join();
+		check(bad != null, "invalid names are rejected: " + bad);
+
+		context.setScreen(() -> new io.github.wojtacho.obsidian.account.AccountScreen(null));
+		context.waitTicks(40);
+		context.takeScreenshot("obsidian-account-screen-2");
+		context.clickScreenButton("TestPlayer  (Offline)");
+		context.waitForScreen(net.minecraft.client.gui.screens.ConfirmScreen.class);
+		context.takeScreenshot("obsidian-account-confirm");
+		context.clickScreenButton("No");
+		context.waitForScreen(io.github.wojtacho.obsidian.account.AccountScreen.class);
+		context.setScreen(() -> null);
 	}
 
 	private static void expectSign(Minecraft mc, Vec3 camera, boolean front, boolean back, String what) {

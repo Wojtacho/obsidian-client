@@ -21,6 +21,12 @@ public final class ObsidianConfig {
 	 * Vanilla uses 64. Renderers with a longer range of their own, such as beacons, are never affected. 0 disables.
 	 */
 	public int blockEntityDistance = 48;
+	/** Build the block state shape caches on all CPU cores at start-up. */
+	public boolean parallelBlockCaches = true;
+	/** Skip the loading screen's extra second of logo plus one-second fade, and the menu fade-in. */
+	public boolean skipLoadingFade = true;
+	/** Open the game window with Minecraft's loading screen right at start, before the game has loaded. */
+	public boolean earlyWindow = true;
 	/** Show "Obsidian Client" in the window title. */
 	public boolean brandWindowTitle = true;
 

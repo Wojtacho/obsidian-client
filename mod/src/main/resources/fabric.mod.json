@@ -3,8 +3,10 @@
 	"id": "obsidiancore",
 	"version": "${version}",
 	"name": "Obsidian Core",
-	"description": "Small client-side optimizations from Obsidian Client: skips sign text you can't read, the hidden side of signs, and far-away decorative block entities. Works alongside Sodium, Lithium and ImmediatelyFast.",
-	"authors": ["Wojtacho"],
+	"description": "Client-side optimizations from Obsidian Client: faster start-up (block state caches built on all CPU cores, no artificial loading-screen delays), skips sign text you can't read, the hidden side of signs and far-away decorative block entities, and the in-game account menu.",
+	"authors": [
+		"Wojtacho"
+	],
 	"contact": {
 		"homepage": "https://github.com/Wojtacho/obsidian-client",
 		"sources": "https://github.com/Wojtacho/obsidian-client",
@@ -14,12 +16,20 @@
 	"icon": "assets/obsidiancore/icon.png",
 	"environment": "client",
 	"entrypoints": {
-		"client": ["io.github.wojtacho.obsidian.ObsidianCore"]
+		"client": [
+			"io.github.wojtacho.obsidian.ObsidianCore"
+		],
+		"preLaunch": [
+			"io.github.wojtacho.obsidian.startup.EarlyWindow"
+		]
 	},
-	"mixins": ["obsidiancore.mixins.json"],
+	"mixins": [
+		"obsidiancore.mixins.json"
+	],
 	"depends": {
 		"fabricloader": ">=0.20.1",
 		"minecraft": "~26.3",
 		"java": ">=25"
-	}
+	},
+	"accessWidener": "obsidiancore.accesswidener"
 }

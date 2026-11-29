@@ -1,0 +1,725 @@
+#include "Game.h"
+#include "Common.h"
+#include "MicrosoftAuth.h"
+#include "Modrinth.h"
+
+#include <QApplication>
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QLabel>
+#include <QLockFile>
+#include <QTimer>
+#include <QMessageBox>
+#include <QPainter>
+#include <QProcess>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QStandardPaths>
+#include <QSvgRenderer>
+#include <QVBoxLayout>
+#include <QWidget>
+#include <QImage>
+#include <QJsonDocument>
+#include <cstdio>
+#include <zip.h>
+
+namespace {
+
+const QString kCommandFile = QStringLiteral("/.obsidian-launch.json");
+const QString kRestartFlag = QStringLiteral("/.obsidian-restart");
+const QString kCoreKey = QStringLiteral("obsidian-core");
+const QString kCoreFile = QStringLiteral("obsidian-core.jar");
+const QString kMainClassFabric = QStringLiteral("net.fabricmc.loader.impl.launch.knot.KnotClient");
+
+// Account values are kept out of the saved command line and filled in at every start.
+const QList<QPair<QString, QString>> kAccountArgs = {
+    {"--username", "${obsidian_username}"},
+    {"--uuid", "${obsidian_uuid}"},
+    {"--accessToken", "${obsidian_access_token}"},
+    {"--xuid", "${obsidian_xuid}"},
+    {"--userType", "${obsidian_user_type}"},
+};
+
+// OBSIDIAN_TRACE=1 prints timestamps (ms since epoch) of each step, to measure start-up speed.
+void trace(const char* what)
+{
+    static const bool on = qEnvironmentVariableIsSet("OBSIDIAN_TRACE");
+    if (on)
+        fprintf(stderr, "[trace] %lld %s\n", QDateTime::currentMSecsSinceEpoch(), what);
+}
+
+// ------------------------------------------------------------------ saved command
+
+QString commandPath(const Instance& inst)
+{
+    return inst.dir + kCommandFile;
+}
+
+QString fingerprint(const Instance& inst, const LauncherSettings& s)
+{
+    const QStringList parts = {QCoreApplication::applicationVersion(), QCoreApplication::applicationFilePath(),
+                               inst.mcVersion, inst.loader, inst.loaderVersion, s.gameDir, s.javaPath,
+                               QString::number(s.memoryMb), s.extraJvmArgs};
+    return QString::fromLatin1(QCryptographicHash::hash(parts.join('\n').toUtf8(), QCryptographicHash::Sha1).toHex());
+}
+
+void saveCommand(const Instance& inst, const LauncherSettings& s, const LaunchCommand& cmd)
+{
+    QJsonArray args;
+    for (int i = 0; i < cmd.args.size(); ++i) {
+        QString a = cmd.args[i];
+        if (i > 0)
+            for (const auto& [flag, placeholder] : kAccountArgs)
+                if (cmd.args[i - 1] == flag)
+                    a = placeholder;
+        args.append(a);
+    }
+    writeJsonFile(commandPath(inst), QJsonObject{{"fingerprint", fingerprint(inst, s)},
+                                                 {"program", cmd.program},
+                                                 {"args", args},
+                                                 {"workDir", cmd.workDir}});
+}
+
+bool loadCommand(const Instance& inst, const LauncherSettings& s, LaunchCommand& out)
+{
+    const QJsonObject o = readJsonFile(commandPath(inst));
+    if (o.value("fingerprint").toString() != fingerprint(inst, s))
+        return false;
+    out.program = o.value("program").toString();
+    out.workDir = o.value("workDir").toString();
+    out.args.clear();
+    for (const auto& a : o.value("args").toArray())
+        out.args << a.toString();
+    if (!QFileInfo(out.program).isExecutable() || out.args.isEmpty())
+        return false;
+    // Everything on the class path must still be there (existence only, no hashing).
+    const int cp = int(out.args.indexOf("-cp"));
+    if (cp >= 0 && cp + 1 < out.args.size())
+        for (const QString& jar : out.args[cp + 1].split(':', Qt::SkipEmptyParts))
+            if (!QFileInfo::exists(jar))
+                return false;
+    return true;
+}
+
+void fillAccount(LaunchCommand& cmd, const Account& a)
+{
+    const QHash<QString, QString> values = {
+        {"${obsidian_username}", a.username},
+        {"${obsidian_uuid}", a.uuid},
+        {"${obsidian_access_token}", a.isMicrosoft() ? a.accessToken : QStringLiteral("0")},
+        {"${obsidian_xuid}", a.isMicrosoft() && !a.xuid.isEmpty() ? a.xuid : QStringLiteral("0")},
+        {"${obsidian_user_type}", a.isMicrosoft() ? QStringLiteral("msa") : QStringLiteral("legacy")},
+    };
+    for (QString& arg : cmd.args)
+        if (values.contains(arg))
+            arg = values.value(arg);
+}
+
+// ---------------------------------------------------------------------- AOT cache
+//
+// Java 25 AOT cache: the first start records which classes the game loads (that start is
+// slower), the cache is built after the game closes, and later starts open the window ~1.2 s sooner.
+
+enum class Aot { None, Use, Record };
+
+int mainClassIndex(const LaunchCommand& cmd)
+{
+    int i = int(cmd.args.indexOf(kMainClassFabric));
+    if (i < 0)
+        i = int(cmd.args.indexOf("net.minecraft.client.main.Main"));
+    return i;
+}
+
+QString aotBase(const Instance& inst, const LaunchCommand& cmd)
+{
+    QStringList jvm;
+    for (const QString& a : cmd.args.mid(0, mainClassIndex(cmd)))
+        if (!a.startsWith("-Dobsidian.")) // our own properties don't change which classes load
+            jvm << a;
+    jvm.prepend(cmd.program);
+    const QByteArray key = QCryptographicHash::hash(jvm.join('\n').toUtf8(), QCryptographicHash::Sha1).toHex().left(16);
+    return inst.dir + "/.obsidian-aot/" + QString::fromLatin1(key);
+}
+
+Aot applyAot(const Instance& inst, LaunchCommand& cmd)
+{
+    if (mainClassIndex(cmd) < 0 || qEnvironmentVariableIsSet("OBSIDIAN_NO_AOT"))
+        return Aot::None;
+    const QString base = aotBase(inst, cmd);
+    if (QFileInfo(base + ".aot").size() > 0) {
+        // Java ignores an unusable cache. Replaying the recorded method profiles from the cache made
+        // Java 25.0.5 crash in its JIT compiler (about 1 start in 20), so only the class data is used.
+        cmd.args.prepend("-XX:-AOTReplayTraining");
+        cmd.args.prepend("-XX:+UnlockDiagnosticVMOptions");
+        cmd.args.prepend("-XX:AOTCache=" + base + ".aot");
+        return Aot::Use;
+    }
+    QDir().mkpath(QFileInfo(base).path());
+    cmd.args.prepend("-XX:AOTConfiguration=" + base + ".aotconf");
+    cmd.args.prepend("-XX:AOTMode=record");
+    return Aot::Record;
+}
+
+void buildAotCache(const Instance& inst, const LaunchCommand& plain)
+{
+    const QString base = aotBase(inst, plain);
+    const QString conf = base + ".aotconf";
+    if (QFileInfo(conf).size() <= 0) {
+        QFile::remove(conf);
+        return;
+    }
+    QStringList args = {"-XX:AOTMode=create", "-XX:AOTConfiguration=" + conf, "-XX:AOTCache=" + base + ".aot"};
+    for (const QString& a : plain.args.mid(0, mainClassIndex(plain))) {
+        // The cache must be made with the module a Java agent brings (java.instrument), but building it
+        // must not run the early-window agent itself.
+        args << (a.startsWith("-javaagent:") ? QStringLiteral("--add-modules=java.instrument") : a);
+    }
+    QProcess p;
+    p.setWorkingDirectory(plain.workDir);
+    p.setStandardOutputFile(QProcess::nullDevice());
+    p.setStandardErrorFile(QProcess::nullDevice());
+    p.start(plain.program, args);
+    const bool ok = p.waitForFinished(10 * 60 * 1000) && p.exitCode() == 0 && QFileInfo(base + ".aot").size() > 0;
+    QFile::remove(conf);
+    if (!ok) {
+        QFile::remove(base + ".aot");
+        return;
+    }
+    for (const QFileInfo& fi : QDir(QFileInfo(base).path()).entryInfoList(QDir::Files))
+        if (!fi.absoluteFilePath().startsWith(base)) // caches for older command lines
+            QFile::remove(fi.absoluteFilePath());
+}
+
+// ------------------------------------------------------------------ small windows
+
+// Only shown while something is being downloaded.
+class DownloadWindow : public QWidget {
+public:
+    DownloadWindow()
+    {
+        setWindowTitle("Obsidian Client");
+        setWindowIcon(QIcon(Game::logo(64)));
+        setFixedSize(420, 150);
+        QPalette pal;
+        pal.setColor(QPalette::Window, QColor("#0c0a10"));
+        pal.setColor(QPalette::WindowText, QColor("#ece8f5"));
+        setPalette(pal);
+        setAutoFillBackground(true);
+        auto* lay = new QVBoxLayout(this);
+        lay->setContentsMargins(24, 20, 24, 20);
+        auto* title = new QLabel("Installing Minecraft " + kObsidianMcVersion);
+        QFont f = title->font();
+        f.setPointSizeF(12);
+        f.setBold(true);
+        title->setFont(f);
+        m_stage = new QLabel("Preparing…");
+        m_bar = new QProgressBar;
+        m_bar->setTextVisible(false);
+        m_bar->setFixedHeight(8);
+        m_bar->setStyleSheet("QProgressBar{background:#221c2e;border:none;border-radius:4px}"
+                             "QProgressBar::chunk{background:#9068ff;border-radius:4px}");
+        lay->addWidget(title);
+        lay->addWidget(m_stage);
+        lay->addWidget(m_bar);
+    }
+    void progress(const QString& stage, int done, int total)
+    {
+        m_stage->setText(total > 0 ? QStringLiteral("%1  (%2 / %3)").arg(stage).arg(done).arg(total) : stage);
+        m_bar->setRange(0, qMax(0, total));
+        m_bar->setValue(done);
+    }
+
+private:
+    QLabel* m_stage;
+    QProgressBar* m_bar;
+};
+
+void showError(const QString& text)
+{
+    QMessageBox::warning(nullptr, "Obsidian Client", text);
+}
+
+QString logTail(const Instance& inst, int lines)
+{
+    QFile f(inst.dir + "/logs/latest.log");
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    const QStringList all = QString::fromUtf8(f.readAll()).split('\n');
+    return all.mid(qMax(0, int(all.size()) - lines)).join('\n');
+}
+
+QString defaultOfflineName()
+{
+    QString user = qEnvironmentVariable("USER");
+    user.remove(QRegularExpression("[^A-Za-z0-9_]"));
+    user = user.left(16);
+    return Account::isValidName(user) ? user : QStringLiteral("Player");
+}
+
+// ------------------------------------------------------------------ early window
+//
+// Obsidian Core's Java agent opens Minecraft's (Vulkan) window with its loading screen right after Java
+// starts; Minecraft later takes that window over. The agent can't decode images or use LWJGL, so the
+// logo and icon are prepared here as raw RGBA pixels, from Minecraft's own files on this PC.
+
+QByteArray readZipEntry(const QString& jar, const char* entry)
+{
+    int err = 0;
+    zip_t* z = zip_open(QFile::encodeName(jar).constData(), ZIP_RDONLY, &err);
+    if (!z)
+        return {};
+    QByteArray data;
+    zip_stat_t st;
+    if (zip_stat(z, entry, 0, &st) == 0) {
+        if (zip_file_t* f = zip_fopen(z, entry, 0)) {
+            data.resize(qsizetype(st.size));
+            if (zip_fread(f, data.data(), st.size) != zip_int64_t(st.size))
+                data.clear();
+            zip_fclose(f);
+        }
+    }
+    zip_close(z);
+    return data;
+}
+
+QString argAfter(const QStringList& args, const QString& flag)
+{
+    const int i = int(args.indexOf(flag));
+    return i >= 0 && i + 1 < args.size() ? args[i + 1] : QString();
+}
+
+bool writeIfChanged(const QString& path, const QByteArray& data)
+{
+    QFile f(path);
+    if (f.open(QIODevice::ReadOnly) && f.readAll() == data)
+        return true;
+    f.close();
+    QSaveFile out(path);
+    return out.open(QIODevice::WriteOnly) && out.write(data) == data.size() && out.commit();
+}
+
+void prepareEarlyWindow(LaunchCommand& cmd)
+{
+    const QString gameDir = cmd.workDir;
+    const QString dir = gameDir + "/.obsidian";
+    QFile options(gameDir + "/options.txt");
+    QString optionsText;
+    if (options.open(QIODevice::ReadOnly))
+        optionsText = QString::fromUtf8(options.readAll());
+    // The agent itself checks for Vulkan, so the command line stays the same for every graphics setting.
+    if (qEnvironmentVariableIsSet("OBSIDIAN_NO_EARLY_WINDOW"))
+        return;
+    const QJsonObject core = readJsonFile(gameDir + "/config/obsidiancore.json");
+    if (core.contains("earlyWindow") && !core.value("earlyWindow").toBool())
+        return;
+
+    // The exact SDL file Minecraft loads: <extract path>/<LWJGL version>/<arch>/libSDL3.so.
+    QString extract;
+    for (const QString& a : std::as_const(cmd.args))
+        if (a.startsWith("-Dorg.lwjgl.system.SharedLibraryExtractPath="))
+            extract = a.section('=', 1);
+    QString sdl;
+    for (const QFileInfo& v : QDir(extract).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
+        if (QFileInfo::exists(v.filePath() + "/x64/libSDL3.so"))
+            sdl = v.filePath() + "/x64/libSDL3.so";
+    if (sdl.isEmpty())
+        return; // first start: Minecraft hasn't unpacked SDL yet
+
+    QString clientJar;
+    for (const QString& entry : argAfter(cmd.args, "-cp").split(':'))
+        if (QRegularExpression("/versions/[^/]+/[^/]+\\.jar$").match(entry).hasMatch())
+            clientJar = entry;
+    QImage logo = QImage::fromData(readZipEntry(clientJar, "assets/minecraft/textures/gui/title/mojangstudios.png"));
+    if (logo.isNull())
+        return;
+    const bool dark = optionsText.contains("darkMojangStudiosBackground:true");
+    const QColor bg = dark ? QColor(0, 0, 0) : QColor(239, 50, 61);
+    QImage logoOnBg(logo.size(), QImage::Format_RGBA8888);
+    logoOnBg.fill(bg);
+    {
+        QPainter p(&logoOnBg);
+        p.drawImage(0, 0, logo);
+    }
+
+    QDir().mkpath(dir);
+    QFile res(":/mods/obsidian-early.jar");
+    if (!res.open(QIODevice::ReadOnly) || !writeIfChanged(dir + "/obsidian-early.jar", res.readAll()))
+        return;
+    if (!writeIfChanged(dir + "/logo.rgba", QByteArray(reinterpret_cast<const char*>(logoOnBg.constBits()), logoOnBg.sizeInBytes())))
+        return;
+
+    // Minecraft's 256 px window icon from the asset store.
+    QString iconLine;
+    const QString assets = argAfter(cmd.args, "--assetsDir");
+    const QJsonObject index = readJsonFile(assets + "/indexes/" + argAfter(cmd.args, "--assetIndex") + ".json");
+    const QString hash = index.value("objects").toObject().value("icons/icon_256x256.png").toObject().value("hash").toString();
+    QImage icon(assets + "/objects/" + hash.left(2) + "/" + hash);
+    if (!hash.isEmpty() && !icon.isNull()) {
+        icon = icon.convertToFormat(QImage::Format_RGBA8888);
+        if (writeIfChanged(dir + "/icon.rgba", QByteArray(reinterpret_cast<const char*>(icon.constBits()), icon.sizeInBytes())))
+            iconLine = QStringLiteral("icon=%1/icon.rgba\niconWidth=%2\niconHeight=%3\n").arg(dir).arg(icon.width()).arg(icon.height());
+    }
+
+    const QString version = argAfter(cmd.args, "--version").section('-', -1); // fabric-loader-x-26.3 -> 26.3
+    const QJsonObject coreCfg = core;
+    const bool brand = !coreCfg.contains("brandWindowTitle") || coreCfg.value("brandWindowTitle").toBool();
+    const QString props = "options=" + gameDir + "/options.txt\n"
+                          + QStringLiteral("sdl=%1\nversion=%2\ntitle=%3\nlogo=%4/logo.rgba\nlogoWidth=%5\nlogoHeight=%6\n"
+                                         "bgR=%7\nbgG=%8\nbgB=%9\n")
+                              .arg(sdl, version, (brand ? "Obsidian Client " : "Minecraft* ") + version, dir)
+                              .arg(logoOnBg.width())
+                              .arg(logoOnBg.height())
+                              .arg(bg.red())
+                              .arg(bg.green())
+                              .arg(bg.blue())
+                          + iconLine;
+    if (!writeIfChanged(dir + "/early.properties", props.toUtf8()))
+        return;
+    cmd.args.prepend("-javaagent:" + dir + "/obsidian-early.jar=" + dir + "/early.properties");
+}
+
+// ------------------------------------------------------------------------ runner
+
+class Runner : public QObject {
+public:
+    int exec()
+    {
+        m_settings.load();
+        m_inst = Game::obsidianInstance();
+
+        // Clicking the app while the game is already running does nothing.
+        m_gameLock = std::make_unique<QLockFile>(m_inst.dir + "/.obsidian-running.lock");
+        m_gameLock->setStaleLockTime(0);
+        if (!m_gameLock->tryLock(0))
+            return 0;
+
+        start();
+        return QCoreApplication::exec();
+    }
+
+private:
+    void start()
+    {
+        trace("start");
+        AccountStore accounts;
+        accounts.load();
+        if (accounts.selected < 0 || accounts.selected >= accounts.accounts.size()) {
+            // First start: play offline under the system user name; it can be changed in the main menu.
+            accounts.accounts << Account::makeOffline(defaultOfflineName());
+            accounts.selected = int(accounts.accounts.size()) - 1;
+            accounts.save();
+        }
+        const Account acc = accounts.accounts[accounts.selected];
+        const int accIndex = accounts.selected;
+        const Instance inst = m_inst;
+        const LauncherSettings settings = m_settings;
+
+        runInBackground([this, acc, accIndex, inst, settings]() mutable {
+            Account a = acc;
+            Instance i = inst;
+            QString err;
+            if (a.isMicrosoft() && a.expiresAt < QDateTime::currentSecsSinceEpoch() + 300) {
+                if (MsAuth::refreshAccount(settings.clientId, a, err)) {
+                    AccountStore store;
+                    store.load();
+                    if (accIndex < store.accounts.size() && store.accounts[accIndex].uuid == a.uuid) {
+                        store.accounts[accIndex] = a;
+                        store.save();
+                    }
+                } else {
+                    fprintf(stderr, "Microsoft session refresh failed: %s\n", qPrintable(err));
+                }
+            }
+            if (!Game::ensureObsidianCore(i, err))
+                fprintf(stderr, "Obsidian Core: %s\n", qPrintable(err));
+
+            LaunchCommand cmd;
+            if (!loadCommand(i, settings, cmd)) {
+                LaunchRequest req;
+                req.rootDir = settings.gameDir;
+                req.gameDir = i.dir;
+                req.javaPath = settings.javaPath;
+                req.memoryMb = settings.memoryMb;
+                req.extraJvmArgs = settings.extraJvmArgs;
+                req.account = a;
+                req.versionId = i.mcVersion;
+                auto progress = [this](const QString& s, int d, int t) {
+                    runOnMain([this, s, d, t] { showProgress(s, d, t); });
+                };
+                progress("Installing Fabric", 0, 0);
+                if (!Fabric::ensureProfile(req.rootDir, i, false, req.versionId, err))
+                    return fail(err);
+                bool haveSet = false;
+                for (const auto& t : i.mods)
+                    haveSet = haveSet || (t.managed && t.file != kCoreFile);
+                if (!haveSet) {
+                    progress("Installing optimization mods", 0, 0);
+                    if (!Modrinth::syncObsidianMods(i, [](const QString&) {}, err, nullptr))
+                        return fail(err);
+                }
+                GameInstaller installer(req, [](const QString&) {}, progress, nullptr);
+                if (!installer.prepare(cmd, err))
+                    return fail(err);
+                saveCommand(i, settings, cmd);
+            }
+            runOnMain([this, cmd, a, i] { launch(cmd, a, i); });
+        });
+    }
+
+    void showProgress(const QString& stage, int done, int total)
+    {
+        // Only real downloads get a window; quick checks stay invisible.
+        if (!m_window && total > 0 && done < total) {
+            m_window = new DownloadWindow;
+            m_window->show();
+        }
+        if (m_window)
+            m_window->progress(stage, done, total);
+    }
+
+    void fail(const QString& err)
+    {
+        runOnMain([this, err] {
+            delete m_window;
+            m_window = nullptr;
+            showError("Minecraft could not be started:\n\n" + err);
+            QCoreApplication::exit(1);
+        });
+    }
+
+    void launch(LaunchCommand cmd, const Account& acc, Instance prepared)
+    {
+        delete m_window;
+        m_window = nullptr;
+
+        // Save mods/loader changes made while preparing.
+        InstanceManager mgr;
+        mgr.setBaseDir(LauncherSettings::instancesDir());
+        mgr.load();
+        if (Instance* cur = mgr.find(prepared.id)) {
+            Instance updated = *cur;
+            updated.loaderVersion = prepared.loaderVersion;
+            for (auto it = prepared.mods.begin(); it != prepared.mods.end(); ++it)
+                updated.mods.insert(it.key(), it.value());
+            updated.lastPlayed = QDateTime::currentSecsSinceEpoch();
+            mgr.save(updated);
+            m_inst = updated;
+        }
+
+        fillAccount(cmd, acc);
+        prepareEarlyWindow(cmd);
+        // Tell Obsidian Core how to reach us for the account menu.
+        cmd.args.prepend("-Dobsidian.instanceDir=" + m_inst.dir);
+        cmd.args.prepend("-Dobsidian.app=" + QCoreApplication::applicationFilePath());
+        m_plain = cmd;
+        m_aot = applyAot(m_inst, cmd);
+        QFile::remove(m_inst.dir + kRestartFlag);
+
+        m_proc = new QProcess(this);
+        m_proc->setProgram(cmd.program);
+        m_proc->setArguments(cmd.args);
+        m_proc->setWorkingDirectory(cmd.workDir);
+        // The game writes logs/latest.log itself; its console output isn't needed.
+        m_proc->setStandardOutputFile(QProcess::nullDevice());
+        m_proc->setStandardErrorFile(QProcess::nullDevice());
+        connect(m_proc, &QProcess::finished, this, [this](int code, QProcess::ExitStatus) { finished(code); });
+        connect(m_proc, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
+            if (e == QProcess::FailedToStart) {
+                showError("Java could not be started: " + m_proc->errorString());
+                QCoreApplication::exit(1);
+            }
+        });
+        m_clock.start();
+        m_proc->start();
+        trace("java started");
+    }
+
+    void finished(int code)
+    {
+        const qint64 secs = m_clock.elapsed() / 1000;
+        m_proc->deleteLater();
+        m_proc = nullptr;
+
+        InstanceManager mgr;
+        mgr.setBaseDir(LauncherSettings::instancesDir());
+        mgr.load();
+        if (Instance* cur = mgr.find(m_inst.id)) {
+            Instance updated = *cur;
+            updated.playSeconds += secs;
+            mgr.save(updated);
+        }
+
+        // The account menu in Minecraft asks for a restart after switching accounts.
+        const bool restart = QFile::exists(m_inst.dir + kRestartFlag);
+        if (restart) {
+            QFile::remove(m_inst.dir + kRestartFlag);
+            start();
+            return;
+        }
+        if (m_aot == Aot::Record)
+            buildAotCache(m_inst, m_plain); // ~15 s, nothing on screen
+
+        // 130/143: the game was told to close (Ctrl+C, shutdown, logout), not a crash.
+        const bool askedToClose = code == 130 || code == 143;
+        if (code != 0 && !askedToClose && secs < 15) {
+            showError(QStringLiteral("Minecraft closed unexpectedly (exit code %1).\n\n%2\n\nFull log: %3")
+                          .arg(code)
+                          .arg(logTail(m_inst, 12), m_inst.dir + "/logs/latest.log"));
+            QCoreApplication::exit(1);
+            return;
+        }
+
+        // Check for Fabric and mod updates now, while nobody is waiting; they apply next start.
+        m_gameLock->unlock();
+        const Instance inst = m_inst;
+        const LauncherSettings settings = m_settings;
+        runInBackground([inst, settings] {
+            updateMods(inst, settings);
+            runOnMain([] { QCoreApplication::exit(0); });
+        });
+    }
+
+    // Fabric + optimization mod updates. Only called while the game is not running.
+    static void updateMods(const Instance& inst, const LauncherSettings& settings)
+    {
+        Instance i = inst;
+        QString err, versionId = i.mcVersion;
+        if (Fabric::ensureProfile(settings.gameDir, i, true, versionId, err))
+            Modrinth::syncObsidianMods(i, [](const QString&) {}, err, nullptr);
+        runOnMain([i] {
+            InstanceManager mgr;
+            mgr.setBaseDir(LauncherSettings::instancesDir());
+            mgr.load();
+            if (Instance* cur = mgr.find(i.id)) {
+                Instance updated = *cur;
+                updated.loaderVersion = i.loaderVersion;
+                for (auto it = i.mods.begin(); it != i.mods.end(); ++it)
+                    updated.mods.insert(it.key(), it.value());
+                mgr.save(updated);
+            }
+        });
+    }
+
+    LauncherSettings m_settings;
+    Instance m_inst;
+    std::unique_ptr<QLockFile> m_gameLock;
+    DownloadWindow* m_window = nullptr;
+    QProcess* m_proc = nullptr;
+    LaunchCommand m_plain;
+    Aot m_aot = Aot::None;
+    QElapsedTimer m_clock;
+};
+
+} // namespace
+
+// ------------------------------------------------------------------------- public
+
+int Game::run()
+{
+    Runner r;
+    return r.exec();
+}
+
+Instance Game::obsidianInstance()
+{
+    InstanceManager mgr;
+    mgr.setBaseDir(LauncherSettings::instancesDir());
+    mgr.load();
+    mgr.ensureObsidian();
+    return *mgr.find(kObsidianInstanceId);
+}
+
+bool Game::ensureObsidianCore(Instance& inst, QString& err)
+{
+    QFile res(":/mods/obsidian-core.jar");
+    if (!res.open(QIODevice::ReadOnly)) {
+        err = "The bundled Obsidian Core mod is missing from this build.";
+        return false;
+    }
+    const QByteArray data = res.readAll();
+    const QString hash = sha1Hex(data);
+    QDir().mkpath(inst.modsDir());
+    const QString enabled = inst.modsDir() + "/" + kCoreFile;
+    const QString disabled = enabled + ".disabled";
+    const QString target = (!QFileInfo::exists(enabled) && QFileInfo::exists(disabled)) ? disabled : enabled;
+    if (!(QFileInfo::exists(target) && sha1OfFile(target) == hash)) {
+        QSaveFile f(target);
+        if (!f.open(QIODevice::WriteOnly) || f.write(data) != data.size() || !f.commit()) {
+            err = "Could not write " + target;
+            return false;
+        }
+    }
+    inst.mods.insert(kCoreKey, TrackedMod{kCoreFile, hash, true});
+    return true;
+}
+
+bool Game::installShortcut(QString& err, QString* desktopPath)
+{
+    const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    const QString iconPath = dataDir + "/icons/obsidian-client.png";
+    QDir().mkpath(QFileInfo(iconPath).path());
+    if (!logo(256).save(iconPath)) {
+        err = "Could not save the icon to " + iconPath;
+        return false;
+    }
+    const QString entry = QStringLiteral("[Desktop Entry]\n"
+                                         "Type=Application\n"
+                                         "Name=Obsidian Client\n"
+                                         "Comment=Minecraft %1 with performance mods\n"
+                                         "Exec=\"%2\"\n"
+                                         "Icon=%3\n"
+                                         "Terminal=false\n"
+                                         "Categories=Game;\n"
+                                         "StartupNotify=false\n")
+                              .arg(kObsidianMcVersion, QCoreApplication::applicationFilePath(), iconPath);
+
+    const QString apps = QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation);
+    const QString desktop = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
+    QStringList dirs;
+    if (!apps.isEmpty())
+        dirs << apps;
+    if (!desktop.isEmpty() && QFileInfo(desktop).isDir() && QDir(desktop) != QDir::home())
+        dirs << desktop;
+    for (const QString& dir : std::as_const(dirs)) {
+        QFile::remove(dir + "/obsidian-client-obsidian.desktop"); // shortcut from the old launcher
+        const QString path = dir + "/obsidian-client.desktop";
+        QDir().mkpath(dir);
+        QSaveFile f(path);
+        if (!f.open(QIODevice::WriteOnly) || f.write(entry.toUtf8()) < 0 || !f.commit()) {
+            err = "Could not write " + path;
+            return false;
+        }
+        QFile::setPermissions(path, QFile::permissions(path) | QFile::ExeOwner | QFile::ExeGroup | QFile::ExeOther);
+        if (desktopPath)
+            *desktopPath = path;
+    }
+    return true;
+}
+
+QPixmap Game::logo(int px)
+{
+    static const QByteArray svg = R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs>
+ <linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d4b8ff"/><stop offset="1" stop-color="#6a35e8"/></linearGradient>
+ <linearGradient id="d" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a1d45"/><stop offset="1" stop-color="#120d1d"/></linearGradient>
+</defs>
+<path d="M32 3 L56 17 L56 47 L32 61 L8 47 L8 17 Z" fill="url(#d)" stroke="url(#g)" stroke-width="3" stroke-linejoin="round"/>
+<path d="M32 13 L45 21 L41 43 L32 51 L23 43 L19 21 Z" fill="url(#g)"/>
+<path d="M19 21 L32 29 L45 21 M32 29 L32 51" fill="none" stroke="#1a1229" stroke-width="2" stroke-opacity="0.55" stroke-linejoin="round"/>
+<path d="M32 13 L38 17 L32 21 L26 17 Z" fill="#ffffff" fill-opacity="0.35"/>
+</svg>)svg";
+    QPixmap pm(px, px);
+    pm.fill(Qt::transparent);
+    QSvgRenderer r(svg);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    r.render(&p);
+    return pm;
+}
