@@ -3,7 +3,6 @@ package io.github.wojtacho.obsidian.account;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import io.github.wojtacho.obsidian.ObsidianCore;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -18,7 +17,8 @@ import java.util.function.Consumer;
 
 /**
  * Talks to the Obsidian Client app that started the game. The app owns the account file and the
- * Microsoft login; this side only shows the menu. Tokens never pass through here.
+ * Microsoft login; this side shows the menu. The only token that passes through here is the session
+ * of the account being switched to ({@link #session}), which the game needs to play as it.
  */
 public final class AppBridge {
 	public record AccountInfo(String type, String username, String uuid) {
@@ -28,6 +28,18 @@ public final class AppBridge {
 	}
 
 	public record AccountList(String selected, List<AccountInfo> accounts) {}
+
+	/** What the game needs to play as an account. Never logged. */
+	public record Session(String type, String username, String uuid, String accessToken, String xuid) {
+		public boolean microsoft() {
+			return "msa".equals(type);
+		}
+
+		@Override
+		public String toString() {
+			return "Session[" + username + "]";
+		}
+	}
 
 	private AppBridge() {}
 
@@ -59,6 +71,29 @@ public final class AppBridge {
 		});
 	}
 
+	/** The Azure app ID used for Microsoft login ("" when not set). */
+	public static CompletableFuture<String> clientId() {
+		return CompletableFuture.supplyAsync(() -> {
+			JsonObject o = runOnce("client-id");
+			return o.has("clientId") ? o.get("clientId").getAsString() : "";
+		});
+	}
+
+	/**
+	 * Selects the account and returns its session (the app refreshes an expiring Microsoft token first).
+	 * Fails with a message for the player.
+	 */
+	public static CompletableFuture<Session> session(String uuid) {
+		return CompletableFuture.supplyAsync(() -> {
+			JsonObject o = runOnce("session", uuid);
+			if (!o.has("session")) {
+				throw new IllegalStateException(o.has("error") ? o.get("error").getAsString() : "Unknown error");
+			}
+			JsonObject s = o.getAsJsonObject("session");
+			return new Session(str(s, "type"), str(s, "username"), str(s, "uuid"), str(s, "accessToken"), str(s, "xuid"));
+		});
+	}
+
 	/** Starts the Microsoft device-code login; every JSON line the app prints is passed to {@code events}. */
 	public static Process microsoftLogin(Consumer<JsonObject> events) throws IOException {
 		Process p = start("microsoft");
@@ -81,15 +116,6 @@ public final class AppBridge {
 		return p;
 	}
 
-	/** Asks the app to start the game again (with the newly selected account) once this one exits. */
-	public static void requestRestart() {
-		try {
-			Files.writeString(Path.of(System.getProperty("obsidian.instanceDir"), ".obsidian-restart"), "account");
-		} catch (IOException e) {
-			ObsidianCore.LOG.warn("Could not request a restart: {}", e.toString());
-		}
-	}
-
 	public static AccountInfo info(JsonObject o) {
 		return new AccountInfo(str(o, "type"), str(o, "username"), str(o, "uuid"));
 	}
@@ -99,16 +125,34 @@ public final class AppBridge {
 	}
 
 	private static Process start(String... args) throws IOException {
+		return startApp("--account", args);
+	}
+
+	private static Process startApp(String mode, String... args) throws IOException {
 		List<String> cmd = new ArrayList<>();
 		cmd.add(System.getProperty("obsidian.app"));
-		cmd.add("--account");
+		cmd.add(mode);
 		cmd.addAll(List.of(args));
 		return new ProcessBuilder(cmd).redirectErrorStream(true).start();
 	}
 
+	/** Runs a command of the Mods tab ({@code ObsidianClient --mods ...}); its JSON answer, with "error" on failure. */
+	public static CompletableFuture<JsonObject> mods(String... args) {
+		return CompletableFuture.supplyAsync(() -> runOnce("--mods", args), net.minecraft.util.Util.nonCriticalIoPool());
+	}
+
+	/** Has the app start the game again after it closes. */
+	public static void requestRestart() throws IOException {
+		Files.writeString(Path.of(System.getProperty("obsidian.instanceDir"), ".obsidian-restart"), "mods");
+	}
+
 	private static JsonObject runOnce(String... args) {
+		return runOnce("--account", args);
+	}
+
+	private static JsonObject runOnce(String mode, String[] args) {
 		try {
-			Process p = start(args);
+			Process p = startApp(mode, args);
 			String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
 			p.waitFor();
 			String last = out.isEmpty() ? "{}" : out.substring(out.lastIndexOf('\n') + 1);

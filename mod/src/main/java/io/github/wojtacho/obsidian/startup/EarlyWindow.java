@@ -161,12 +161,20 @@ public final class EarlyWindow implements PreLaunchEntrypoint {
 		return handle;
 	}
 
+	/**
+	 * Delete the early window's own OpenGL context. By the time Minecraft creates its window it has
+	 * already created and made current its own context (GlDevice, on a helper window), so that one must
+	 * be left alone: only if ours is still current is it unbound first.
+	 */
 	private static void releaseGlContext(long window) {
 		String c = System.getProperty(EarlyWindowCore.P_CONTEXT);
 		if (c != null) {
-			SDLVideo.SDL_GL_MakeCurrent(window, 0);
-			SDLVideo.SDL_GL_DestroyContext(Long.parseLong(c));
-			GL.setCapabilities(null);
+			long ours = Long.parseLong(c);
+			if (SDLVideo.SDL_GL_GetCurrentContext() == ours) {
+				SDLVideo.SDL_GL_MakeCurrent(window, 0);
+				GL.setCapabilities(null);
+			}
+			SDLVideo.SDL_GL_DestroyContext(ours);
 			System.clearProperty(EarlyWindowCore.P_CONTEXT);
 		}
 	}

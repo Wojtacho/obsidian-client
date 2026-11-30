@@ -31,8 +31,10 @@ public class MicrosoftLoginScreen extends Screen {
 				b -> ConfirmLinkScreen.confirmLinkNow(this, URI.create(url))).bounds(cx - 150, height / 2 + 20, 146, 20).build());
 		copyButton = addRenderableWidget(Button.builder(Component.literal("Copy code"),
 				b -> minecraft.keyboardHandler.setClipboard(code)).bounds(cx + 4, height / 2 + 20, 146, 20).build());
+		addRenderableWidget(Button.builder(Component.literal("Change app ID"),
+				b -> minecraft.gui.setScreen(new MicrosoftSetupScreen(parent, true))).bounds(cx - 150, height - 30, 146, 20).build());
 		addRenderableWidget(Button.builder(Component.literal("Cancel"), b -> onClose())
-				.bounds(cx - 100, height - 30, 200, 20).build());
+				.bounds(cx + 4, height - 30, 146, 20).build());
 		updateButtons();
 
 		if (process == null) {
@@ -55,7 +57,10 @@ public class MicrosoftLoginScreen extends Screen {
 			case "done" -> {
 				AppBridge.AccountInfo a = AppBridge.info(e.getAsJsonObject("account"));
 				process = null;
-				AccountScreen.confirmRestart(parent, minecraft, a.username());
+				minecraft.gui.setScreen(parent);
+				if (parent instanceof AccountScreen accounts) {
+					accounts.switchTo(a.uuid(), a.username()); // play as it right away
+				}
 				return;
 			}
 			default -> status = e.has("message") ? e.get("message").getAsString()

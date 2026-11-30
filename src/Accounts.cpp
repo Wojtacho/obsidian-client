@@ -3,9 +3,11 @@
 #include "MicrosoftAuth.h"
 #include "Settings.h"
 
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <atomic>
 #include <cstdio>
 
@@ -74,6 +76,40 @@ int Accounts::cli(const QStringList& args)
         return 0;
     }
 
+    if (cmd == "session") {
+        // Switch accounts inside the running game: select the account and give the game its session.
+        // This is the one command that prints a token, and only to the game that runs it (a pipe);
+        // the game was already given the same kind of token on its command line at start.
+        const int i = indexOf(store, args.value(1));
+        if (i < 0)
+            return error("No such account.");
+        Account a = store.accounts[i];
+        if (a.isMicrosoft() && a.expiresAt < QDateTime::currentSecsSinceEpoch() + 300) {
+            LauncherSettings settings;
+            settings.load();
+            QString err;
+            if (!MsAuth::refreshAccount(settings.clientId, a, err)) {
+                if (a.expiresAt < QDateTime::currentSecsSinceEpoch())
+                    return error(err);
+                // Still valid for a few minutes: use it, a later switch or start refreshes it.
+            }
+            store.load(); // may have changed while refreshing
+            const int j = indexOf(store, a.uuid);
+            if (j >= 0)
+                store.accounts[j] = a;
+        }
+        store.selected = indexOf(store, a.uuid);
+        store.save();
+        emitJson({{"ok", true},
+                  {"session",
+                   QJsonObject{{"type", a.type},
+                               {"username", a.username},
+                               {"uuid", a.uuid},
+                               {"accessToken", a.isMicrosoft() ? a.accessToken : QStringLiteral("0")},
+                               {"xuid", a.isMicrosoft() ? a.xuid : QString()}}}});
+        return 0;
+    }
+
     if (cmd == "add-offline") {
         const QString name = args.value(1).trimmed();
         if (!Account::isValidName(name))
@@ -90,12 +126,32 @@ int Accounts::cli(const QStringList& args)
         return 0;
     }
 
+    if (cmd == "client-id") {
+        LauncherSettings settings;
+        settings.load();
+        emitJson({{"clientId", settings.clientId}});
+        return 0;
+    }
+
+    if (cmd == "set-client-id") {
+        const QString id = args.value(1).trimmed();
+        // Azure "Application (client) ID": a GUID. Empty clears it.
+        static const QRegularExpression guid("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
+        if (!id.isEmpty() && !guid.match(id).hasMatch())
+            return error("That isn't an Application (client) ID. It looks like 12345678-abcd-1234-abcd-1234567890ab.");
+        LauncherSettings settings;
+        settings.load();
+        settings.clientId = id.toLower();
+        settings.save();
+        emitJson({{"ok", true}});
+        return 0;
+    }
+
     if (cmd == "microsoft") {
         LauncherSettings settings;
         settings.load();
         if (settings.clientId.isEmpty())
-            return error("Microsoft login is not set up yet: it needs an approved Azure app ID "
-                         "(run: ObsidianClient --set-client-id <id>).");
+            return error("Microsoft login needs your Azure app ID first (Account > Microsoft app ID).");
         MsAuth::DeviceCode dc;
         QString err;
         if (!MsAuth::requestDeviceCode(settings.clientId, dc, err)) {

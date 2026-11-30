@@ -33,7 +33,6 @@
 namespace {
 
 const QString kCommandFile = QStringLiteral("/.obsidian-launch.json");
-const QString kRestartFlag = QStringLiteral("/.obsidian-restart");
 const QString kCoreKey = QStringLiteral("obsidian-core");
 const QString kCoreFile = QStringLiteral("obsidian-core.jar");
 const QString kMainClassFabric = QStringLiteral("net.fabricmc.loader.impl.launch.knot.KnotClient");
@@ -46,6 +45,9 @@ const QList<QPair<QString, QString>> kAccountArgs = {
     {"--xuid", "${obsidian_xuid}"},
     {"--userType", "${obsidian_user_type}"},
 };
+
+// Obsidian Core's Mods tab writes this file to have the game started again after it closes.
+const QString kRestartFlag = QStringLiteral("/.obsidian-restart");
 
 // OBSIDIAN_TRACE=1 prints timestamps (ms since epoch) of each step, to measure start-up speed.
 void trace(const char* what)
@@ -556,10 +558,7 @@ private:
             mgr.save(updated);
         }
 
-        // The account menu in Minecraft asks for a restart after switching accounts.
-        const bool restart = QFile::exists(m_inst.dir + kRestartFlag);
-        if (restart) {
-            QFile::remove(m_inst.dir + kRestartFlag);
+        if (QFile::remove(m_inst.dir + kRestartFlag)) { // new mods need a restart
             start();
             return;
         }

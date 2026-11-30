@@ -14,7 +14,13 @@
 		"BootstrapMixin",
 		"WindowHandoffMixin",
 		"BackendLibraryMixin",
-		"RenderSystemMixin"
+		"RenderSystemMixin",
+		"MinecraftSessionAccessor",
+		"RealmsClientAccessor",
+		"RealmsAvailabilityAccessor",
+		"WidgetTooltipAccessor",
+		"MenuTickMixin",
+		"MenuPanoramaMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

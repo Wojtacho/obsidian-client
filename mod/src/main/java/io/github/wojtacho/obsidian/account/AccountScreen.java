@@ -1,152 +1,282 @@
 package io.github.wojtacho.obsidian.account;
 
+import io.github.wojtacho.obsidian.ui.Heads;
+import io.github.wojtacho.obsidian.ui.ObsidianButton;
+import io.github.wojtacho.obsidian.ui.Theme;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.InputWithModifiers;
 import net.minecraft.network.chat.Component;
 
 import java.util.List;
+import java.util.concurrent.CompletionException;
 
-/** Choose who to play as: saved accounts, a new offline name, or a Microsoft account. */
+/**
+ * The account switcher: every saved account with its head, one click to play as it (instantly, no
+ * restart), add an offline name or sign in with Microsoft. Accounts are stored by the Obsidian Client app.
+ */
 public class AccountScreen extends Screen {
-	private static final int ROW = 24;
+	private static final int ROW_H = 30;
+	private static final int ROW_GAP = 4;
 
 	private final Screen parent;
 	private AppBridge.AccountList accounts;
-	private String status = "Loading accounts…";
+	private String status = "";
+	private int statusColor = Theme.MUTED;
+	private boolean busy;
 	private EditBox nameBox;
 	private String typedName = "";
-	private int maxRows = 1;
-	private int shownRows = 0;
+	private int scroll;
+	private int visibleRows = 1;
 
 	public AccountScreen(Screen parent) {
-		super(Component.literal("Account"));
+		super(Component.literal("Accounts"));
 		this.parent = parent;
+	}
+
+	// Layout: a centred panel, the list, then "add" controls, then Done.
+	private int panelW() {
+		return Math.min(320, width - 24);
+	}
+
+	private int panelX() {
+		return (width - panelW()) / 2;
+	}
+
+	private int listTop() {
+		return 58;
+	}
+
+	private int controlsTop() {
+		return height - 96;
 	}
 
 	@Override
 	protected void init() {
-		int cx = width / 2;
-		int top = 48;
-		// Rows that fit above the name box, the Microsoft button and Done.
-		maxRows = Math.max(1, (height - top - 96) / ROW);
-		shownRows = 0;
+		int px = panelX() + 12, pw = panelW() - 24;
+		visibleRows = Math.max(1, (controlsTop() - 10 - listTop()) / (ROW_H + ROW_GAP));
 
 		if (accounts != null) {
 			List<AppBridge.AccountInfo> list = accounts.accounts();
-			shownRows = Math.min(list.size(), maxRows);
-			for (int i = 0; i < shownRows; i++) {
-				AppBridge.AccountInfo a = list.get(i);
-				boolean current = a.uuid().equals(currentUuid());
-				int y = top + i * ROW;
-				String label = a.username() + (a.microsoft() ? "  (Microsoft)" : "  (Offline)");
-				Button use = addRenderableWidget(Button.builder(Component.literal(current ? "✔ " + label : label),
-						b -> choose(a)).bounds(cx - 150, y, 220, 20).build());
-				use.active = !current;
-				if (!current) {
-					use.setTooltip(Tooltip.create(Component.literal("Play as " + a.username())));
+			scroll = Math.max(0, Math.min(scroll, list.size() - visibleRows));
+			String current = currentUuid();
+			for (int i = 0; i < Math.min(visibleRows, list.size() - scroll); i++) {
+				AppBridge.AccountInfo a = list.get(scroll + i);
+				int y = listTop() + i * (ROW_H + ROW_GAP);
+				boolean active = a.uuid().equals(current);
+				Row row = addRenderableWidget(new Row(px, y, pw - (active ? 0 : 26), a, active));
+				row.active = !busy && !active;
+				if (!active) {
+					ObsidianButton remove = addRenderableWidget(new ObsidianButton(px + pw - 22, y + (ROW_H - 20) / 2, 22, 20,
+							Component.literal("✕"), ObsidianButton.Style.DANGER, () -> confirmRemove(a)));
+					remove.setTooltip(Tooltip.create(Component.literal("Remove " + a.username())));
+					remove.active = !busy;
 				}
-				Button remove = addRenderableWidget(Button.builder(Component.literal("Remove"), b -> remove(a))
-						.bounds(cx + 76, y, 74, 20).build());
-				remove.active = !current;
 			}
 		}
 
-		int y = top + shownRows * ROW + (accounts != null && accounts.accounts().size() > maxRows ? 14 : 6);
-		nameBox = new EditBox(font, cx - 150, y, 220, 20, Component.literal("Username"));
+		int y = controlsTop();
+		nameBox = new EditBox(font, px, y, pw - 74, 20, Component.literal("Offline username"));
 		nameBox.setMaxLength(16);
-		nameBox.setHint(Component.literal("New offline username"));
+		nameBox.setHint(Component.literal("Offline username"));
 		nameBox.setValue(typedName);
 		nameBox.setResponder(s -> typedName = s);
 		addRenderableWidget(nameBox);
-		addRenderableWidget(Button.builder(Component.literal("Add"), b -> addOffline())
-				.bounds(cx + 76, y, 74, 20).build());
+		addRenderableWidget(new ObsidianButton(px + pw - 70, y, 70, 20, Component.literal("Add"),
+				ObsidianButton.Style.NORMAL, this::addOffline)).active = !busy;
 
-		y += ROW + 4;
-		addRenderableWidget(Button.builder(Component.literal("Sign in with Microsoft"),
-				b -> minecraft.gui.setScreen(new MicrosoftLoginScreen(this))).bounds(cx - 150, y, 300, 20).build());
-		addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
-				.bounds(cx - 100, height - 26, 200, 20).build());
+		y += 24;
+		addRenderableWidget(new ObsidianButton(px, y, pw - 74, 20, Component.literal("Sign in with Microsoft"),
+				ObsidianButton.Style.PRIMARY, this::signInWithMicrosoft)).active = !busy;
+		ObsidianButton appId = addRenderableWidget(new ObsidianButton(px + pw - 70, y, 70, 20, Component.literal("App ID…"),
+				ObsidianButton.Style.NORMAL, () -> minecraft.gui.setScreen(new MicrosoftSetupScreen(this, false))));
+		appId.setTooltip(Tooltip.create(Component.literal("The Azure app ID used for Microsoft sign-in")));
+
+		addRenderableWidget(new ObsidianButton(width / 2 - 60, height - 32, 120, 20, Component.literal("Done"),
+				ObsidianButton.Style.NORMAL, this::onClose));
 
 		if (accounts == null) {
 			reload();
 		}
 	}
 
+	@Override
+	public boolean mouseScrolled(double x, double y, double dx, double dy) {
+		if (accounts != null && accounts.accounts().size() > visibleRows && dy != 0) {
+			scroll += dy > 0 ? -1 : 1;
+			rebuildWidgets();
+			return true;
+		}
+		return super.mouseScrolled(x, y, dx, dy);
+	}
+
 	private void reload() {
 		AppBridge.list().whenComplete((list, err) -> minecraft.execute(() -> {
 			accounts = list;
-			status = err != null ? "Could not load accounts: " + err.getMessage() : "";
+			if (err != null) {
+				setStatus("Could not load accounts: " + message(err), Theme.ERROR);
+			}
 			rebuildWidgets();
 		}));
 	}
 
 	private static String currentUuid() {
-		return net.minecraft.client.Minecraft.getInstance().getUser().getProfileId().toString().replace("-", "");
+		return Minecraft.getInstance().getUser().getProfileId().toString().replace("-", "");
 	}
 
-	private void choose(AppBridge.AccountInfo a) {
-		AppBridge.command("select", a.uuid()).thenAccept(err -> minecraft.execute(() -> {
-			if (err != null) {
-				status = err;
-			} else {
-				confirmRestart(this, minecraft, a.username());
+	/** Plays as the account right away. Used by the list and after adding or signing in. */
+	public void switchTo(String uuid, String username) {
+		if (!SessionSwitcher.canSwitch(minecraft)) {
+			setStatus("Leave the world to switch accounts.", Theme.ERROR);
+			return;
+		}
+		busy = true;
+		setStatus("Switching to " + username + "…", Theme.MUTED);
+		rebuildWidgets();
+		AppBridge.session(uuid)
+				.thenCompose(s -> SessionSwitcher.switchTo(minecraft, s))
+				.whenComplete((ok, err) -> minecraft.execute(() -> {
+					busy = false;
+					if (err != null) {
+						setStatus(message(err), Theme.ERROR);
+					} else {
+						Heads.forget(minecraft.getUser().getProfileId());
+						setStatus("Now playing as " + minecraft.getUser().getName(), Theme.SUCCESS);
+					}
+					accounts = null;
+					reload();
+				}));
+	}
+
+	private void confirmRemove(AppBridge.AccountInfo a) {
+		minecraft.gui.setScreen(new ConfirmScreen(yes -> {
+			minecraft.gui.setScreen(this);
+			if (yes) {
+				AppBridge.command("remove", a.uuid()).thenAccept(err -> minecraft.execute(() -> {
+					setStatus(err != null ? err : "Removed " + a.username(), err != null ? Theme.ERROR : Theme.MUTED);
+					accounts = null;
+					reload();
+				}));
 			}
-		}));
-	}
-
-	private void remove(AppBridge.AccountInfo a) {
-		AppBridge.command("remove", a.uuid()).thenAccept(err -> minecraft.execute(() -> {
-			status = err != null ? err : "Removed " + a.username();
-			accounts = null;
-			reload();
-		}));
+		}, Component.literal("Remove " + a.username() + "?"),
+				Component.literal(a.microsoft() ? "You can sign in with Microsoft again later." : "You can add the name again later.")));
 	}
 
 	private void addOffline() {
 		String name = typedName.trim();
 		AppBridge.command("add-offline", name).thenAccept(err -> minecraft.execute(() -> {
 			if (err != null) {
-				status = err;
-			} else {
-				typedName = "";
-				confirmRestart(this, minecraft, name);
+				setStatus(err, Theme.ERROR);
+				return;
 			}
+			typedName = "";
+			switchTo(offlineUuid(name), name);
 		}));
 	}
 
-	/** The account a running game uses can't be swapped safely, so the game restarts as the new one. */
-	static void confirmRestart(Screen back, net.minecraft.client.Minecraft mc, String username) {
-		mc.gui.setScreen(new ConfirmScreen(yes -> {
-			if (yes) {
-				AppBridge.requestRestart();
-				mc.stop();
-			} else {
-				mc.gui.setScreen(back instanceof AccountScreen s ? new AccountScreen(s.parent) : back);
-			}
-		}, Component.literal("Play as " + username + "?"),
-				Component.literal("Minecraft restarts to switch accounts. This takes a few seconds.")));
+	/** The same name-based UUID the app gives offline accounts (and Minecraft gives offline players). */
+	static String offlineUuid(String name) {
+		return java.util.UUID.nameUUIDFromBytes(("OfflinePlayer:" + name).getBytes(java.nio.charset.StandardCharsets.UTF_8))
+				.toString().replace("-", "");
+	}
+
+	/** Without an app ID, ask for it first, then continue to the sign-in. */
+	private void signInWithMicrosoft() {
+		AppBridge.clientId().thenAccept(id -> minecraft.execute(() -> minecraft.gui.setScreen(
+				id.isEmpty() ? new MicrosoftSetupScreen(this, true) : new MicrosoftLoginScreen(this))));
+	}
+
+	private void setStatus(String text, int color) {
+		status = text;
+		statusColor = color;
+	}
+
+	static String message(Throwable t) {
+		Throwable c = t instanceof CompletionException && t.getCause() != null ? t.getCause() : t;
+		return c.getMessage() != null ? c.getMessage() : c.toString();
+	}
+
+	@Override
+	public void extractBackground(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+		super.extractBackground(g, mouseX, mouseY, partialTick);
+		int x = panelX();
+		Theme.card(g, x, 6, panelW(), height - 12, Theme.PANEL, 0x339068FF);
 	}
 
 	@Override
 	public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
 		super.extractRenderState(g, mouseX, mouseY, partialTick);
-		g.centeredText(font, title, width / 2, 14, 0xFFFFFFFF);
-		g.centeredText(font, Component.literal("Playing as " + minecraft.getUser().getName()), width / 2, 30, 0xFFA8A0BC);
-		if (accounts != null && accounts.accounts().size() > maxRows) {
-			g.centeredText(font, Component.literal("+" + (accounts.accounts().size() - maxRows) + " more (remove some to see them)"),
-					width / 2, 48 + maxRows * ROW + 1, 0xFF8A829E);
+		int px = panelX() + 12;
+		var pose = g.pose();
+		pose.pushMatrix();
+		pose.translate(px, 20);
+		pose.scale(1.5f, 1.5f);
+		g.text(font, title, 0, 0, Theme.TEXT, true);
+		pose.popMatrix();
+		g.text(font, "Click an account to play as it. No restart needed.", px, 38, Theme.MUTED, false);
+
+		if (accounts == null) {
+			g.text(font, "Loading…", px, listTop() + 4, Theme.DIM, false);
+		} else {
+			int n = accounts.accounts().size();
+			if (n == 0) {
+				g.text(font, "No accounts yet: add one below.", px, listTop() + 4, Theme.DIM, false);
+			}
+			if (n > visibleRows) {
+				String more = (scroll + 1) + "–" + Math.min(n, scroll + visibleRows) + " of " + n + " (scroll)";
+				g.text(font, more, panelX() + panelW() - 12 - font.width(more), 38, Theme.DIM, false);
+			}
 		}
+		g.text(font, "Add an account", px, controlsTop() - 11, Theme.DIM, false);
 		if (!status.isEmpty()) {
-			g.centeredText(font, Component.literal(status), width / 2, height - 38, 0xFFFF8080);
+			g.centeredText(font, Component.literal(status), width / 2, height - 43, statusColor);
 		}
 	}
 
 	@Override
 	public void onClose() {
 		minecraft.gui.setScreen(parent);
+	}
+
+	/** One saved account. */
+	private class Row extends Button {
+		private final AppBridge.AccountInfo account;
+		private final boolean current;
+
+		Row(int x, int y, int w, AppBridge.AccountInfo account, boolean current) {
+			super(x, y, w, ROW_H, Component.literal(account.username()), b -> {}, DEFAULT_NARRATION);
+			this.account = account;
+			this.current = current;
+			if (!current) {
+				setTooltip(Tooltip.create(Component.literal("Play as " + account.username())));
+			}
+		}
+
+		@Override
+		public void onPress(InputWithModifiers input) {
+			switchTo(account.uuid(), account.username());
+		}
+
+		@Override
+		protected void extractContents(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+			Font font = Minecraft.getInstance().font;
+			boolean hot = active && isHoveredOrFocused();
+			int x = getX(), y = getY(), w = getWidth(), h = getHeight();
+			int border = current ? Theme.ACCENT : hot ? 0x809068FF : Theme.BORDER;
+			Theme.card(g, x, y, w, h, current ? 0xCC1E1830 : hot ? Theme.CARD_HOVER : Theme.CARD, border);
+			Heads.draw(g, SessionSwitcher.parseUuid(account.uuid()), account.username(), account.microsoft(), x + 7, y + 7, 16);
+			g.text(font, account.username(), x + 30, y + 6, Theme.TEXT, false);
+			g.text(font, account.microsoft() ? "Microsoft" : "Offline", x + 30, y + 17, Theme.MUTED, false);
+			String right = current ? "Active" : hot ? "Play »" : "";
+			if (!right.isEmpty()) {
+				g.text(font, right, x + w - 9 - font.width(right), y + (h - 8) / 2, current ? Theme.ACCENT_TEXT : Theme.MUTED, false);
+			}
+		}
 	}
 }

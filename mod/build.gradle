@@ -63,11 +63,12 @@ jar {
 	}
 }
 
-// The early-window Java agent: only the dependency-free early/ classes, run before Fabric starts.
+// The Java agent (early window + class cache): only the dependency-free early/ classes, run before Fabric starts.
 tasks.register('earlyJar', Jar) {
 	archiveFileName = 'obsidian-early.jar'
 	from(sourceSets.main.output) {
 		include 'io/github/wojtacho/obsidian/early/Agent*'
+		include 'io/github/wojtacho/obsidian/early/ClassCache*'
 	}
 	manifest {
 		attributes 'Premain-Class': 'io.github.wojtacho.obsidian.early.Agent'

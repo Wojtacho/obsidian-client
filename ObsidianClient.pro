@@ -14,7 +14,8 @@ SOURCES += \
     src/MicrosoftAuth.cpp \
     src/GameInstaller.cpp \
     src/Instance.cpp \
-    src/Modrinth.cpp
+    src/Modrinth.cpp \
+    src/ModsCli.cpp
 
 HEADERS += \
     src/Game.h \
@@ -26,6 +27,7 @@ HEADERS += \
     src/MicrosoftAuth.h \
     src/GameInstaller.h \
     src/Instance.h \
-    src/Modrinth.h
+    src/Modrinth.h \
+    src/ModsCli.h
 
 RESOURCES += resources/resources.qrc

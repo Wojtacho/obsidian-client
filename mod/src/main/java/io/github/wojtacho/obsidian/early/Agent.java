@@ -26,7 +26,9 @@ import static java.lang.foreign.ValueLayout.JAVA_LONG;
  * It deliberately does not use LWJGL: Minecraft loads its own copy of LWJGL later, and two LWJGL
  * copies sharing one SDL crash. Instead it calls the very same libSDL3.so file Minecraft will load
  * (so both share one SDL and one window) through Java's built-in native-call API. The logo and icon
- * pixels are prepared by Obsidian Client. Nothing is transformed or patched here.
+ * pixels are prepared by Obsidian Client.
+ *
+ * <p>It also installs the {@link ClassCache} (transformed Minecraft/mod classes saved between starts).
  */
 public final class Agent {
 	private static final long MINECRAFT_FLAGS = 8224L;          // Window.createWindow
@@ -35,6 +37,15 @@ public final class Agent {
 	private static final int SDL_PIXELFORMAT_RGBA32 = 0x16762004;
 
 	private Agent() {}
+
+	public static void premain(String args, java.lang.instrument.Instrumentation inst) {
+		premain(args); // the window first; Fabric (and with it the class cache's target) only starts after this returns
+		try {
+			ClassCache.install(inst);
+		} catch (Throwable t) {
+			System.err.println("[obsidian] class cache: " + t);
+		}
+	}
 
 	public static void premain(String args) {
 		long start = System.nanoTime();

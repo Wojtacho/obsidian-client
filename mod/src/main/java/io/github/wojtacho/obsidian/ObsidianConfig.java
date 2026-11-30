@@ -29,6 +29,10 @@ public final class ObsidianConfig {
 	public boolean earlyWindow = true;
 	/** Show "Obsidian Client" in the window title. */
 	public boolean brandWindowTitle = true;
+	/** Obsidian Client's main menu (side panel, account card). False: Minecraft's menu with an account button. */
+	public boolean customMainMenu = true;
+	/** The interactive 3D village behind the menus. False: Minecraft's panorama. */
+	public boolean menuScene = true;
 
 	// Squared distances, cached for the render thread.
 	public transient double signTextDistanceSq;
