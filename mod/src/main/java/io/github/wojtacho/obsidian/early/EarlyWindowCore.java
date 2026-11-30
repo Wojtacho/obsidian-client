@@ -63,8 +63,8 @@ public final class EarlyWindowCore {
 		StringBuilder timing = new StringBuilder();
 		List<String> options = Files.exists(gameDir.resolve("options.txt"))
 				? Files.readAllLines(gameDir.resolve("options.txt")) : List.of();
-		// Vulkan is tried first only when the setting is "vulkan" ("default" and "opengl" start with OpenGL).
-		boolean vulkan = options.contains("preferredGraphicsBackend:\"vulkan\"");
+		// Otherwise Vulkan is tried first only when the setting is "vulkan" ("default" and "opengl" start with OpenGL).
+		boolean vulkan = io.github.wojtacho.obsidian.ObsidianConfig.get().alwaysVulkan || options.contains("preferredGraphicsBackend:\"vulkan\"");
 		boolean dark = options.contains("darkMojangStudiosBackground:true");
 
 		useMinecraftsSdl();

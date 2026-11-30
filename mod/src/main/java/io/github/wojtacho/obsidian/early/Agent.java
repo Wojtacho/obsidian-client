@@ -58,7 +58,7 @@ public final class Agent {
 			// preLaunch fallback handles that). The agent is always on the command line, so the JVM
 			// options, and with them Java's start-up cache, don't change with the graphics setting.
 			String options = Files.exists(Path.of(p.getProperty("options"))) ? Files.readString(Path.of(p.getProperty("options"))) : "";
-			if (!options.contains("preferredGraphicsBackend:\"vulkan\"")) {
+			if (!alwaysVulkan() && !options.contains("preferredGraphicsBackend:\"vulkan\"")) {
 				return;
 			}
 			open(p);
@@ -67,6 +67,16 @@ public final class Agent {
 		} catch (Throwable t) {
 			// Never stop the game from starting. Without a report, Obsidian Core tries again in preLaunch.
 			System.err.println("[obsidian] early window agent: " + t);
+		}
+	}
+
+	/** "alwaysVulkan" in config/obsidiancore.json (default: true). */
+	private static boolean alwaysVulkan() {
+		try {
+			Path f = Path.of(System.getProperty("obsidian.instanceDir"), "config", "obsidiancore.json");
+			return !Files.exists(f) || !Files.readString(f).replaceAll("\\s", "").contains("\"alwaysVulkan\":false");
+		} catch (Exception e) {
+			return false;
 		}
 	}
 

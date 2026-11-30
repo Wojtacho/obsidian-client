@@ -10,6 +10,7 @@ public final class ObsidianCore implements ClientModInitializer {
 
 	@Override
 	public void onInitializeClient() {
+		io.github.wojtacho.obsidian.pacing.ThreadPacing.start();
 		ObsidianConfig c = ObsidianConfig.get();
 		LOG.info("Obsidian Core ready (sign text {} blocks, hidden sign side culling {}, block entities {} blocks)",
 				c.signTextDistance, c.cullHiddenSignSide ? "on" : "off", c.blockEntityDistance);

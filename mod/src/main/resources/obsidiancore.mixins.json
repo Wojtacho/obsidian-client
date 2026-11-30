@@ -20,7 +20,17 @@
 		"RealmsAvailabilityAccessor",
 		"WidgetTooltipAccessor",
 		"MenuTickMixin",
-		"MenuPanoramaMixin"
+		"MenuPanoramaMixin",
+		"VulkanBackendsMixin",
+		"VulkanStartMixin",
+		"VulkanOptionMixin",
+		"VulkanLoaderMixin",
+		"FrameCostMixin",
+		"SubmitWaitMixin",
+		"FpsCounterMixin",
+		"VsyncDefaultMixin",
+		"FullbrightMixin",
+		"ObsidianKeysMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

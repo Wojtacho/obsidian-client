@@ -23,9 +23,12 @@ const QList<OptimizationMod>& obsidianMods()
         {"ferrite-core", "FerriteCore", "Greatly reduces memory usage"},
         {"immediatelyfast", "ImmediatelyFast", "Speeds up HUD, text and entity rendering"},
         {"entityculling", "Entity Culling", "Skips rendering things you can't see"},
-        {"dynamic-fps", "Dynamic FPS", "Saves power when the game is in the background"},
         {"krypton", "Krypton", "Optimized networking stack"},
         {"badoptimizations", "BadOptimizations", "Dozens of small client-side optimizations"},
+        {"zfastnoise", "Fast Noise", "Faster terrain generation"},
+        {"structure-layout-optimizer", "Structure Layout Optimizer", "Faster villages and other structures"},
+        {"scalablelux", "ScalableLux", "Faster lighting on several cores"},
+        {"c2me-fabric", "C2ME", "Generates and loads chunks on several cores"},
         {"modmenu", "Mod Menu", "Browse and configure your mods in game"},
     };
     return list;

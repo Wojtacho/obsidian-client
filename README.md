@@ -4,7 +4,7 @@ Minecraft: Java Edition **26.3**, optimized, with no launcher. Open Obsidian Cli
 Linux, C++17 / Qt 6 plus a Fabric mod.
 
 Obsidian Client runs Minecraft 26.3 on Fabric with performance mods (Sodium, Lithium, FerriteCore, ImmediatelyFast,
-Entity Culling, Dynamic FPS, Krypton, BadOptimizations, Mod Menu) and its own mod, **Obsidian Core**. Game files are
+Entity Culling, Krypton, Fast Noise, Structure Layout Optimizer, ScalableLux, C2ME, BadOptimizations, Mod Menu) and its own mod, **Obsidian Core**. Game files are
 downloaded from Mojang's servers on your PC; nothing from Mojang is changed on disk or redistributed. All
 modifications happen inside the game while it runs, the way every Fabric mod works. There are no cheating features.
 You need to own Minecraft: Java Edition to play online.
@@ -61,6 +61,25 @@ You need to own Minecraft: Java Edition to play online.
   * **Java 25 AOT class cache (≈ 1.2 s to the window):** recorded on the first start (that start is slower, about
     20 s) and built after the game closes. The cache's recorded method profiles are *not* replayed: that made this
     Java build crash in its JIT compiler about once in 20 starts.
+* **Smooth while exploring** (Vulkan, 60 s flight over new terrain, render distance 32, Ryzen 5 3600 / RTX 4060 Ti):
+
+  | | FPS | 1 % low | frames over 20 ms | chunks loaded |
+  |---|---|---|---|---|
+  | before | 1025–1096 | 124–134 | 19–27 | 1693–1794 |
+  | now | 825–875 | 176–191 | 1–3 | 2406–2449 |
+
+  ZGC instead of G1 (no 13 ms pauses; with at least 12 GB of memory, about 1 s slower start), C2ME, ScalableLux, Fast Noise
+  and Structure Layout Optimizer, and thread pacing (Linux): terrain threads run at lower priority, on half of the cores,
+  and leave one core to the render thread. Render distance is never changed. `"threadPacing": 0` turns the last part off.
+  C2ME and ScalableLux are alpha versions: keep backups of worlds you care about.
+* **Always Vulkan.** OpenGL is never used, also not after an unclean shutdown (Minecraft would reset the setting then).
+  Without a working Vulkan driver Minecraft says so and closes. `"alwaysVulkan": false` gives Minecraft's own behaviour back.
+* **VSync with a real FPS counter.** VSync is switched on once (true FIFO: the refresh rate of the monitor the game is on), and
+  F3 shows the FPS that are really drawn. The counter shows the FPS the computer could draw without VSync, measured from
+  each frame's processor and graphics time, converted to full clock speeds (NVIDIA; other cards show a lower bound).
+  Compared with VSync really off: 1166 / 1150, 1722–1895 / 2500 and 2596–2725 / 3660. `"fpsCounter": false` hides it.
+* **Fullbright:** toggled with B (changeable in Controls). Only lighting changes; Darkness and Blindness still work. Some
+  servers forbid it.
 * **Updates in the background.** After the game closes, Fabric and the optimization mods are updated from Modrinth;
   the updates apply on the next start.
 * The only windows Obsidian Client shows itself are a progress bar while files are downloaded (first start, updates)

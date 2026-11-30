@@ -68,7 +68,7 @@ QString fingerprint(const Instance& inst, const LauncherSettings& s)
 {
     const QStringList parts = {QCoreApplication::applicationVersion(), QCoreApplication::applicationFilePath(),
                                inst.mcVersion, inst.loader, inst.loaderVersion, s.gameDir, s.javaPath,
-                               QString::number(s.memoryMb), s.extraJvmArgs};
+                               QString::number(s.memoryMb), s.extraJvmArgs, QStringLiteral("jvm-2")};
     return QString::fromLatin1(QCryptographicHash::hash(parts.join('\n').toUtf8(), QCryptographicHash::Sha1).toHex());
 }
 
@@ -635,8 +635,90 @@ Instance Game::obsidianInstance()
     return *mgr.find(kObsidianInstanceId);
 }
 
+// Mods that used to be part of the optimization set (Modrinth project ids). Removed from existing
+// installs at the next start; a copy the user installed themselves is kept.
+static const QStringList kRetiredMods = {QStringLiteral("LQ3K71Q1")}; // Dynamic FPS
+
+static void removeRetiredMods(Instance& inst)
+{
+    bool changed = false;
+    for (const QString& id : kRetiredMods) {
+        const TrackedMod t = inst.mods.value(id);
+        if (!t.managed || t.file.isEmpty())
+            continue;
+        QFile::remove(inst.modsDir() + "/" + t.file);
+        QFile::remove(inst.modsDir() + "/" + t.file + ".disabled");
+        inst.mods.remove(id);
+        changed = true;
+    }
+    if (!changed)
+        return;
+    InstanceManager mgr;
+    mgr.setBaseDir(LauncherSettings::instancesDir());
+    mgr.load();
+    if (Instance* cur = mgr.find(inst.id)) {
+        Instance updated = *cur;
+        updated.mods = inst.mods;
+        mgr.save(updated);
+    }
+}
+
+static int physicalCores()
+{
+    QFile f("/proc/cpuinfo");
+    if (f.open(QIODevice::ReadOnly))
+        for (const QByteArray& line : f.readAll().split('\n'))
+            if (line.startsWith("cpu cores"))
+                return line.mid(line.indexOf(':') + 1).trimmed().toInt();
+    return 0;
+}
+
+// Terrain threads on half of the processor's cores: measured as the best balance between smoothness and
+// how fast terrain appears. Only replaces the mods' own defaults, never a value the user chose.
+static void tunePerformance(const Instance& inst)
+{
+    const int threads = physicalCores() / 2;
+    if (threads < 2)
+        return;
+    const QString config = inst.dir + "/config";
+    QDir().mkpath(config);
+    const QString c2me = config + "/c2me.toml";
+    const QByteArray key = "defaultGlobalExecutorParallelismExpression = ", value = '"' + QByteArray::number(threads) + '"';
+    QFile f(c2me);
+    if (!f.exists()) {
+        if (f.open(QIODevice::WriteOnly))
+            f.write("version = 3\n" + key + value + "\n");
+    } else if (f.open(QIODevice::ReadOnly)) {
+        QByteArray text = f.readAll();
+        f.close();
+        if (text.contains(key + "\"default\"")) {
+            text.replace(key + "\"default\"", key + value);
+            writeIfChanged(c2me, text);
+        }
+    }
+    // Sodium: 0 means automatic. Set once, so choosing automatic again in its menu sticks.
+    const QString marker = inst.dir + "/.obsidian/tuned-sodium";
+    QFile s(config + "/sodium-options.json");
+    if (QFileInfo::exists(marker) || !s.open(QIODevice::ReadOnly))
+        return;
+    QJsonObject o = QJsonDocument::fromJson(s.readAll()).object();
+    s.close();
+    QJsonObject p = o["performance"].toObject();
+    if (p.contains("chunk_builder_threads") && p["chunk_builder_threads"].toInt() == 0) {
+        p["chunk_builder_threads"] = threads;
+        o["performance"] = p;
+        writeIfChanged(s.fileName(), QJsonDocument(o).toJson());
+    }
+    QDir().mkpath(inst.dir + "/.obsidian");
+    QFile m(marker);
+    if (m.open(QIODevice::WriteOnly))
+        m.write("1\n");
+}
+
 bool Game::ensureObsidianCore(Instance& inst, QString& err)
 {
+    removeRetiredMods(inst);
+    tunePerformance(inst);
     QFile res(":/mods/obsidian-core.jar");
     if (!res.open(QIODevice::ReadOnly)) {
         err = "The bundled Obsidian Core mod is missing from this build.";

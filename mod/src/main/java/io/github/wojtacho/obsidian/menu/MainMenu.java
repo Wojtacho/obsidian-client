@@ -1,5 +1,6 @@
 package io.github.wojtacho.obsidian.menu;
 
+import io.github.wojtacho.obsidian.ObsidianConfig;
 import io.github.wojtacho.obsidian.account.AccountScreen;
 import io.github.wojtacho.obsidian.account.AppBridge;
 import com.mojang.blaze3d.platform.cursor.CursorTypes;
@@ -271,6 +272,16 @@ public final class MainMenu {
 					}
 				}).enabled(!multiplayer || multiplayerAllowed()));
 
+		add.accept(new Spot(M, h - FOOT - 4 - 28 - 26, 152, 22, "FPS counter", () -> {
+			ObsidianConfig.get().fpsCounter ^= true;
+			ObsidianConfig.get().save();
+			rebuild();
+		}, (g, s, hot) -> {
+			if (hot) {
+				Ui.round(g, s.getX(), s.getY(), 152, 22, 7, 0x14FFFFFF);
+			}
+		}).tip("Real FPS of this menu. Click to switch the FPS counter in the game " + (ObsidianConfig.get().fpsCounter ? "off" : "on") + "."));
+
 		// Bottom left: account, screenshots and sound
 		int ly = h - FOOT - 4 - 28;
 		add.accept(new Spot(M, ly, 106, 28, "Player " + mc.getUser().getName(), this::accounts, (g, s, hot) -> {
@@ -447,9 +458,9 @@ public final class MainMenu {
 
 		int ly = h - FOOT - 4 - 28;
 		Ui.round(g, M + 111, ly, 41, 28, 7, Ui.PANEL, Ui.PANEL_BORDER);
-		Ui.round(g, M, ly - 26, 152, 22, 7, Ui.PANEL, Ui.PANEL_BORDER);
+		Ui.round(g, M, ly - 26, 152, 22, 7, Ui.PANEL, ObsidianConfig.get().fpsCounter ? 0x669068FF : Ui.PANEL_BORDER);
 		Ui.icon(g, "loader", M + 7, ly - 20, 10, 0xFFD8D2E8);
-		int fps = mc.getFps();
+		int fps = mc.getFps(); // what is really drawn
 		Ui.text(g, fps + " FPS", M + 22, ly - 15, Ui.SMALL, true, Theme.TEXT);
 		Ui.right(g, fps == 0 ? "" : String.format(Locale.ROOT, "%.1f ms", 1000f / fps), M + 145, ly - 15, Ui.SMALL, false, Theme.MUTED);
 	}

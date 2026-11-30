@@ -26,6 +26,17 @@ public class ObsidianCoreClientTest implements FabricClientGameTest {
 		try (TestSingleplayerContext world = context.worldBuilder().create()) {
 			world.getServer().runCommand("setblock 0 -60 5 oak_sign[rotation=0]{front_text:{messages:[\"FRONT\",\"\",\"\",\"\"]},back_text:{messages:[\"BACK\",\"\",\"\",\"\"]}}");
 			world.getServer().runCommand("setblock 4 -60 5 chest");
+			world.getServer().runCommand("time set midnight");
+			world.getConnection().waitForChunksRender();
+			context.waitTicks(20);
+			context.takeScreenshot("obsidian-night");
+			context.getInput().pressKey(io.github.wojtacho.obsidian.light.Fullbright.KEY);
+			context.waitTicks(20);
+			check(io.github.wojtacho.obsidian.light.Fullbright.amount() == 1, "the key turns fullbright on");
+			context.takeScreenshot("obsidian-fullbright");
+			context.getInput().pressKey(io.github.wojtacho.obsidian.light.Fullbright.KEY);
+			context.waitTicks(20);
+			check(io.github.wojtacho.obsidian.light.Fullbright.amount() == 0, "and off again");
 			world.getServer().runCommand("time set noon");
 			world.getServer().runCommand("tp @p 0.5 -60 8 180 10");
 			world.getConnection().waitForChunksRender();

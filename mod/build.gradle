@@ -27,6 +27,8 @@ loom {
 	runs {
 		clientGameTest {
 			vmArg "-Dobsidian.app=${rootDir}/../build/ObsidianClient"
+			// Fabric's test harness crashes with Vulkan (also Minecraft's own --graphicsBackend VULKAN): tests use OpenGL.
+			vmArg "-Dobsidian.config=${rootDir}/src/gametest/test-config.json"
 			vmArg "-Dobsidian.instanceDir=${buildDir}/run/test-instance"
 			environmentVariable "XDG_DATA_HOME", "${buildDir}/run/xdg/data"
 			environmentVariable "XDG_CONFIG_HOME", "${buildDir}/run/xdg/config"

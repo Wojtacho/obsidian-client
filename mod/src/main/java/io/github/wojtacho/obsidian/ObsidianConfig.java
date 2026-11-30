@@ -27,6 +27,16 @@ public final class ObsidianConfig {
 	public boolean skipLoadingFade = true;
 	/** Open the game window with Minecraft's loading screen right at start, before the game has loaded. */
 	public boolean earlyWindow = true;
+	/** Keeps terrain threads away from the render thread (Linux). 0 off, 1 lower priority, 2 spare a core, 3 both. */
+	public int threadPacing = 3;
+	/** In-game FPS counter: the FPS that would be drawn without VSync (F3 shows what is really drawn). */
+	public boolean fpsCounter = true;
+	/** Everything bright (toggle key in Controls, B by default). */
+	public boolean fullbright;
+	/** VSync has been switched on once. */
+	public boolean vsyncTurnedOn;
+	/** Always use Vulkan: no OpenGL fallback, and no reset of the setting after an unclean shutdown. */
+	public boolean alwaysVulkan = true;
 	/** Show "Obsidian Client" in the window title. */
 	public boolean brandWindowTitle = true;
 	/** Obsidian Client's main menu (side panel, account card). False: Minecraft's menu with an account button. */
@@ -49,7 +59,7 @@ public final class ObsidianConfig {
 	}
 
 	private static ObsidianConfig load() {
-		Path file = FabricLoader.getInstance().getConfigDir().resolve(ObsidianCore.MOD_ID + ".json");
+		Path file = file();
 		ObsidianConfig c = null;
 		if (Files.exists(file)) {
 			try (Reader r = Files.newBufferedReader(file)) {
@@ -65,14 +75,24 @@ public final class ObsidianConfig {
 		c.blockEntityDistance = Math.max(0, c.blockEntityDistance);
 		c.signTextDistanceSq = (double) c.signTextDistance * c.signTextDistance;
 		c.blockEntityDistanceSq = (double) c.blockEntityDistance * c.blockEntityDistance;
-		try { // write back so new options show up in the file
+		c.save(); // so new options show up in the file
+		return c;
+	}
+
+	public void save() {
+		Path file = file();
+		try {
 			Files.createDirectories(file.getParent());
 			try (Writer w = Files.newBufferedWriter(file)) {
-				GSON.toJson(c, w);
+				GSON.toJson(this, w);
 			}
 		} catch (IOException e) {
 			ObsidianCore.LOG.warn("Could not write {}: {}", file, e.toString());
 		}
-		return c;
+	}
+
+	private static Path file() {
+		String other = System.getProperty("obsidian.config"); // for tests
+		return other != null ? Path.of(other) : FabricLoader.getInstance().getConfigDir().resolve(ObsidianCore.MOD_ID + ".json");
 	}
 }

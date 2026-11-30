@@ -606,6 +606,9 @@ bool GameInstaller::prepare(LaunchCommand& out, QString& err)
 
     QStringList args;
     args << QStringLiteral("-Xmx%1M").arg(m_req.memoryMb);
+    // Java's default collector stops the game for about 13 ms at a time; ZGC's pauses are far below a frame.
+    if (m_req.memoryMb >= 6144 && !m_req.extraJvmArgs.contains(QRegularExpression("-XX:\\+Use\\w+GC")))
+        args << "-XX:+UseZGC";
     args << QProcess::splitCommand(m_req.extraJvmArgs);
     for (const auto& a : jvm)
         args << subst(a);

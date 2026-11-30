@@ -13,6 +13,7 @@ public abstract class MenuTickMixin {
 	@Inject(method = "tick", at = @At("TAIL"))
 	private void obsidian$tick(CallbackInfo ci) {
 		Minecraft mc = (Minecraft) (Object) this;
+		io.github.wojtacho.obsidian.light.Fullbright.tick(mc);
 		PlayTime.tick(mc);
 		MenuDebug.tick(mc);
 	}
