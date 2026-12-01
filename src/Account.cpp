@@ -112,7 +112,10 @@ bool AccountStore::save() const
         arr.append(a.toJson());
     const QByteArray data = QJsonDocument(QJsonObject{{"accounts", arr}, {"selected", selected}}).toJson();
     if (m_damaged) {
-        const QString aside = filePath() + ".damaged-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss-zzz");
+        const QString base = filePath() + ".damaged-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss");
+        QString aside = base;
+        for (int n = 2; QFileInfo::exists(aside); ++n)
+            aside = base + "-" + QString::number(n);
         if (!QFile::rename(filePath(), aside))
             return false; // never overwrite what may still be recoverable
         QFile::setPermissions(aside, QFile::ReadOwner | QFile::WriteOwner);
