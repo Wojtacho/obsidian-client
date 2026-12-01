@@ -25,6 +25,7 @@ public class ObsidianCoreClientTest implements FabricClientGameTest {
 		testAccountMenu(context);
 		testTools(context);
 		testRobustness(context);
+		testPanorama(context);
 		context.setScreen(() -> null);
 		try (TestSingleplayerContext world = context.worldBuilder().create()) {
 			world.getServer().runCommand("setblock 0 -60 5 oak_sign[rotation=0]{front_text:{messages:[\"FRONT\",\"\",\"\",\"\"]},back_text:{messages:[\"BACK\",\"\",\"\",\"\"]}}");
@@ -79,6 +80,77 @@ public class ObsidianCoreClientTest implements FabricClientGameTest {
 		}
 		testStats(context);
 		testPolish(context);
+	}
+
+	/** Black while the village loads, Minecraft's panorama when it is off. */
+	private static void testPanorama(ClientGameTestContext context) {
+		java.lang.reflect.Field state;
+		Object ready;
+		try {
+			state = io.github.wojtacho.obsidian.scene.MenuScene.class.getDeclaredField("state");
+			state.setAccessible(true);
+			ready = state.get(null);
+			Object fresh = java.util.Arrays.stream(state.getType().getEnumConstants()).filter(e -> e.toString().equals("COMPILING")).findFirst().orElseThrow();
+			// As at the start: compiling, with shaders that are not done.
+			var pending = io.github.wojtacho.obsidian.scene.MenuScene.class.getDeclaredField("pendingScene");
+			pending.setAccessible(true);
+			Object done = pending.get(null);
+			context.runOnClient(mc -> {
+				try {
+					pending.set(null, new java.util.concurrent.CompletableFuture<>());
+					state.set(null, fresh);
+				} catch (IllegalAccessException e) {
+					throw new AssertionError(e);
+				}
+			});
+			context.setScreen(net.minecraft.client.gui.screens.TitleScreen::new);
+			context.waitTicks(20);
+			int loading = background(context, "obsidian-panorama-loading");
+			context.runOnClient(mc -> {
+				try {
+					pending.set(null, done);
+					state.set(null, ready);
+				} catch (IllegalAccessException e) {
+					throw new AssertionError(e);
+				}
+			});
+			check(loading < 20, "black while the village loads: " + loading);
+		} catch (ReflectiveOperationException e) {
+			throw new AssertionError(e);
+		}
+		for (boolean custom : new boolean[] {true, false}) {
+			context.runOnClient(mc -> {
+				io.github.wojtacho.obsidian.ObsidianConfig.get().menuScene = false;
+				io.github.wojtacho.obsidian.ObsidianConfig.get().customMainMenu = custom;
+			});
+			context.setScreen(net.minecraft.client.gui.screens.TitleScreen::new);
+			context.waitTicks(20);
+			int c = background(context, "obsidian-panorama-" + custom);
+			check(c > 40, "Minecraft's panorama without the village: " + c);
+		}
+		context.runOnClient(mc -> {
+			io.github.wojtacho.obsidian.ObsidianConfig.get().menuScene = true;
+			io.github.wojtacho.obsidian.ObsidianConfig.get().customMainMenu = true;
+		});
+		context.setScreen(net.minecraft.client.gui.screens.TitleScreen::new);
+		context.waitTicks(20);
+		int village = background(context, "obsidian-panorama-village");
+		check(village > 40, "and the village again: " + village);
+	}
+
+	/** Brightest colour along the middle of the left half. */
+	private static int background(ClientGameTestContext context, String name) {
+		try {
+			var img = javax.imageio.ImageIO.read(context.takeScreenshot(name).toFile());
+			int most = 0;
+			for (int x = img.getWidth() / 16; x < img.getWidth() / 5; x++) {
+				int c = img.getRGB(x, img.getHeight() * 2 / 5);
+				most = Math.max(most, Math.max(c >> 16 & 255, Math.max(c >> 8 & 255, c & 255)));
+			}
+			return most;
+		} catch (java.io.IOException e) {
+			throw new AssertionError(e);
+		}
 	}
 
 	/** A damaged settings file is kept, and an app that does not answer is given up on. */

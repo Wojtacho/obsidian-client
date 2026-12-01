@@ -19,8 +19,8 @@ You need to own Minecraft: Java Edition to play online.
   world (no server, no chunks): the village is data in the mod, ray traced by its own shader with moon shadows, lamp light,
   ice reflections, aurora and snow, using the block textures of your resource packs and your skin. Drag to look around,
   scroll to zoom, click the ground to walk there, lamps and windows to switch them, people to make them jump, the crystal
-  to set it off. Its resolution drops by itself on slower graphics cards. `"menuScene": false` shows Minecraft's panorama
-  instead, `"customMainMenu": false` Minecraft's own menu. Buttons that mods add to the title screen are under **⋮**.
+  to set it off. Its resolution drops by itself on slower graphics cards. The screen is black until it has loaded.
+  `"menuScene": false` shows Minecraft's panorama instead, `"customMainMenu": false` Minecraft's own menu. Buttons that mods add to the title screen are under **⋮**.
 * **Mods tab:** search and install mods from Modrinth (with required dependencies), turn them off or remove them. Mods
   that don't change Minecraft's code start right away; the others (most: 38 of 41 popular ones) need a restart, because
   Java can't add methods or fields to classes that are already loaded. **Restart now** does it.

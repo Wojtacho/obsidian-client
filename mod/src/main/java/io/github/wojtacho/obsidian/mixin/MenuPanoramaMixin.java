@@ -9,7 +9,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** The village instead of Minecraft's panorama, in the main menu and (blurred by Minecraft) behind the other menus. */
+/** The village (black until it has loaded) instead of Minecraft's panorama, in the main menu and (blurred by Minecraft) behind the other menus. */
 @Mixin(Screen.class)
 public abstract class MenuPanoramaMixin {
 	@Shadow public int width;
@@ -20,6 +20,9 @@ public abstract class MenuPanoramaMixin {
 		MenuScene.prepare();
 		if (MenuScene.ready()) {
 			MenuScene.draw(g, width, height);
+			ci.cancel();
+		} else if (MenuScene.enabled()) { // still loading: black, which the village then fades in from
+			g.fill(0, 0, width, height, 0xFF000000);
 			ci.cancel();
 		}
 	}
