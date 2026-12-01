@@ -11,11 +11,18 @@
 #include <QNetworkRequest>
 #include <QSaveFile>
 #include <QSet>
+#include <QTimer>
 #include <chrono>
 
 using namespace std::chrono_literals;
 
 static const QByteArray kUserAgent = "ObsidianClient/1.0";
+static std::atomic_bool g_cancelAll{false};
+
+void Http::cancelAll()
+{
+    g_cancelAll = true;
+}
 
 QJsonObject HttpResponse::json() const
 {
@@ -43,6 +50,12 @@ HttpResponse Http::send(const QByteArray& method, const QUrl& url, const QByteAr
     QNetworkReply* reply = nam.sendCustomRequest(req, method, body);
     QEventLoop loop;
     QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    QTimer abort;
+    QObject::connect(&abort, &QTimer::timeout, reply, [reply] {
+        if (g_cancelAll)
+            reply->abort();
+    });
+    abort.start(100);
     loop.exec();
 
     HttpResponse r;
@@ -115,7 +128,7 @@ bool Downloader::run(const QList<DownloadTask>& input, const ProgressFn& progres
     QEventLoop loop;
     int next = 0, active = 0, done = 0;
     bool failed = false;
-    auto cancelled = [&] { return cancel && cancel->load(); };
+    auto cancelled = [&] { return g_cancelAll || (cancel && cancel->load()); };
 
     std::function<void(int, int)> start;
     auto pump = [&] {
@@ -131,6 +144,12 @@ bool Downloader::run(const QList<DownloadTask>& input, const ProgressFn& progres
         req.setTransferTimeout(60000ms);
         QNetworkReply* r = nam.get(req);
         ++active;
+        auto* abort = new QTimer(r);
+        QObject::connect(abort, &QTimer::timeout, r, [r, cancelled] {
+            if (cancelled())
+                r->abort();
+        });
+        abort->start(100);
         QObject::connect(r, &QNetworkReply::finished, &loop, [&, r, idx, attempt] {
             --active;
             r->deleteLater();

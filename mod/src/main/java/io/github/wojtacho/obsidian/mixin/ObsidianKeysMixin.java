@@ -1,6 +1,8 @@
 package io.github.wojtacho.obsidian.mixin;
 
 import io.github.wojtacho.obsidian.light.Fullbright;
+import io.github.wojtacho.obsidian.settings.SettingsScreen;
+import io.github.wojtacho.obsidian.zoom.Zoom;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Options;
 import org.spongepowered.asm.mixin.Final;
@@ -21,8 +23,9 @@ public abstract class ObsidianKeysMixin {
 	@Inject(method = "load", at = @At("HEAD"))
 	private void obsidian$keys(CallbackInfo ci) {
 		if (!Arrays.asList(keyMappings).contains(Fullbright.KEY)) {
-			KeyMapping[] more = Arrays.copyOf(keyMappings, keyMappings.length + 1);
-			more[keyMappings.length] = Fullbright.KEY;
+			KeyMapping[] own = {Fullbright.KEY, Zoom.KEY, SettingsScreen.KEY};
+			KeyMapping[] more = Arrays.copyOf(keyMappings, keyMappings.length + own.length);
+			System.arraycopy(own, 0, more, keyMappings.length, own.length);
 			keyMappings = more;
 		}
 	}

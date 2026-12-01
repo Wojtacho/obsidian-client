@@ -2,8 +2,6 @@ package io.github.wojtacho.obsidian.menu;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.mojang.blaze3d.platform.NativeImage;
-import io.github.wojtacho.obsidian.ObsidianCore;
 import io.github.wojtacho.obsidian.account.AppBridge;
 import io.github.wojtacho.obsidian.ui.Spot;
 import io.github.wojtacho.obsidian.ui.Theme;
@@ -13,19 +11,14 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.renderer.RenderPipelines;
-import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 
-import java.io.InputStream;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -37,7 +30,6 @@ final class ModsTab {
 	private static final List<Mod> results = new ArrayList<>();
 	private static final List<Mod> installed = new ArrayList<>();
 	private static final Set<String> installedIds = new HashSet<>();
-	private static final Map<String, Identifier> icons = new HashMap<>();
 	private static final Set<String> working = new HashSet<>();
 	private static boolean browse = true, loading, searched, typing;
 	private static String query = "", shown = "", status = "";
@@ -196,38 +188,11 @@ final class ModsTab {
 				if (m.get("installed").getAsBoolean()) {
 					installedIds.add(mod.id);
 				}
-				if (!mod.icon.isEmpty() && !icons.containsKey(mod.icon)) {
-					wanted.add(mod.icon);
-				}
+				wanted.add(mod.icon);
 			}
-			loadIcons(wanted);
+			ProjectIcons.load(mc, wanted);
 		}));
 		rebuild.run();
-	}
-
-	private void loadIcons(List<String> urls) {
-		if (urls.isEmpty()) {
-			return;
-		}
-		List<String> args = new ArrayList<>(List.of("icons"));
-		args.addAll(urls);
-		AppBridge.mods(args.toArray(String[]::new)).thenAccept(o -> {
-			if (!o.has("icons")) {
-				return;
-			}
-			for (var e : o.getAsJsonObject("icons").entrySet()) {
-				try (InputStream in = Files.newInputStream(Path.of(e.getValue().getAsString()))) {
-					NativeImage img = NativeImage.read(in);
-					mc.execute(() -> {
-						Identifier id = Identifier.fromNamespaceAndPath("obsidiancore", "mod_icon/" + Integer.toHexString(e.getKey().hashCode()));
-						mc.getTextureManager().register(id, new DynamicTexture(() -> "mod icon", img));
-						icons.put(e.getKey(), id);
-					});
-				} catch (Exception ex) {
-					ObsidianCore.LOG.debug("Mod icon {}: {}", e.getKey(), ex.toString());
-				}
-			}
-		});
 	}
 
 	private void install(Mod m) {
@@ -256,11 +221,13 @@ final class ModsTab {
 		AppBridge.mods(cmd, m.file).thenAccept(o -> later(() -> {
 			if (o.has("ok") && o.get("ok").getAsBoolean()) {
 				LiveMods.needsRestart(m.file, done);
+				int also = o.has("also") ? o.getAsJsonArray("also").size() : 0;
+				String what = done + (also == 0 ? "" : also == 1 ? " and 1 mod only it needed" : " and " + also + " mods only it needed");
 				if (cmd.equals("remove")) {
 					installedIds.clear(); // the next search tells again
 					results.clear();
 				}
-				status(done + " after a restart.", Theme.MUTED);
+				status(what + ". Restart to apply.", Theme.MUTED);
 				refresh();
 			} else {
 				status(str(o, "error"), Theme.ERROR);
@@ -316,7 +283,7 @@ final class ModsTab {
 			Mod m = l.get(scroll + i);
 			int ry = listTop() + i * ROW;
 			Ui.round(g, x + 8, ry, w - 16, ROW - 4, 5, 0x14FFFFFF);
-			Identifier icon = icons.get(m.icon);
+			Identifier icon = ProjectIcons.get(m.icon);
 			if (icon != null) {
 				g.blit(RenderPipelines.GUI_TEXTURED, icon, x + 13, ry + 4, 0, 0, 24, 24, 64, 64, 64, 64);
 			} else {

@@ -21,18 +21,32 @@ struct Project {
 struct VersionFile {
     QString versionId, projectId, versionNumber, filename, url, sha1;
     qint64 size = -1;
-    QStringList requiredDeps; // project ids
+    struct Dep {
+        QString projectId, versionId; // either can be empty
+    };
+    QList<Dep> required, incompatible;
+    QStringList gameVersions, loaders;
+
+    QStringList requiredIds() const;
 };
 
 enum class Sort { Relevance, Downloads, Follows, Newest, Updated };
 
 bool search(const QString& query, const QString& mcVersion, Sort sort, int offset,
-            QList<Project>& out, int& totalHits, QString& err);
+            QList<Project>& out, int& totalHits, QString& err, bool resourcePacks = false);
 bool projects(const QStringList& idsOrSlugs, QList<Project>& out, QString& err);
 
 // Newest compatible Fabric build of a project. Returns false (err set) when there is none.
 bool latestVersion(const QString& projectIdOrSlug, const QString& mcVersion, VersionFile& out,
-                   QString& err, bool* noneCompatible = nullptr);
+                   QString& err, bool* noneCompatible = nullptr, bool resourcePack = false);
+bool versions(const QStringList& ids, QList<VersionFile>& out, QString& err);
+
+// The version a dependency asks for: the pinned one when it fits this Minecraft version, else the newest.
+bool dependency(const VersionFile::Dep& dep, const QString& mcVersion, VersionFile& out, QString& err);
+
+// Mods that inst has (and has enabled) or that are in the plan, but don't work with something in the plan.
+// "" when there are none.
+QString conflict(const Instance& inst, const QList<VersionFile>& plan, bool askInstalled);
 
 using LogFn = std::function<void(const QString&)>;
 

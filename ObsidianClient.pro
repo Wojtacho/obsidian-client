@@ -15,7 +15,10 @@ SOURCES += \
     src/GameInstaller.cpp \
     src/Instance.cpp \
     src/Modrinth.cpp \
-    src/ModsCli.cpp
+    src/ModsCli.cpp \
+    src/ClientCli.cpp \
+    src/ModUpdates.cpp \
+    src/Worlds.cpp
 
 HEADERS += \
     src/Game.h \
@@ -28,6 +31,9 @@ HEADERS += \
     src/GameInstaller.h \
     src/Instance.h \
     src/Modrinth.h \
-    src/ModsCli.h
+    src/ModsCli.h \
+    src/ClientCli.h \
+    src/ModUpdates.h \
+    src/Worlds.h
 
 RESOURCES += resources/resources.qrc

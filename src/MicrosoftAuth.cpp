@@ -189,8 +189,10 @@ bool MsAuth::loginMinecraft(const QString& msAccessToken, Account& acc, QString&
     return true;
 }
 
-bool MsAuth::refreshAccount(const QString& clientId, Account& acc, QString& err)
+bool MsAuth::refreshAccount(const QString& clientId, Account& acc, QString& err, bool* signIn)
 {
+    if (signIn)
+        *signIn = acc.refreshToken.isEmpty();
     if (acc.refreshToken.isEmpty()) {
         err = "No refresh token stored; please remove and re-add the account.";
         return false;
@@ -201,7 +203,14 @@ bool MsAuth::refreshAccount(const QString& clientId, Account& acc, QString& err)
         {"refresh_token", acc.refreshToken},
         {"scope", kScope},
     });
+    if (r.status == 0 || r.status >= 500) { // the account itself may be fine
+        err = r.status == 0 ? QStringLiteral("Microsoft could not be reached (%1).").arg(r.errorText())
+                            : QStringLiteral("Microsoft's sign-in has a problem (HTTP %1).").arg(r.status);
+        return false;
+    }
     if (!r.ok()) {
+        if (signIn)
+            *signIn = true;
         err = "Your Microsoft session expired, please log in again (" + oauthError(r) + ").";
         return false;
     }

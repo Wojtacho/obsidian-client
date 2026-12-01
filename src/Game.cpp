@@ -1,11 +1,15 @@
 #include "Game.h"
 #include "Common.h"
+#include "Http.h"
 #include "MicrosoftAuth.h"
+#include "ModUpdates.h"
 #include "Modrinth.h"
+#include "Worlds.h"
 
 #include <QApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -23,10 +27,12 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QSvgRenderer>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <QWidget>
 #include <QImage>
 #include <QJsonDocument>
+#include <atomic>
 #include <cstdio>
 #include <zip.h>
 
@@ -48,6 +54,10 @@ const QList<QPair<QString, QString>> kAccountArgs = {
 
 // Obsidian Core's Mods tab writes this file to have the game started again after it closes.
 const QString kRestartFlag = QStringLiteral("/.obsidian-restart");
+const QString kMenuMark = QStringLiteral("/.obsidian/menu-ready"); // Obsidian Core writes it when the menu is usable
+const QString kConsoleLog = QStringLiteral("/logs/obsidian-console.log");
+const QString kUpdateLock = QStringLiteral("/.obsidian-updating.lock");
+const QString kStopUpdate = QStringLiteral("/.obsidian/stop-update");
 
 // OBSIDIAN_TRACE=1 prints timestamps (ms since epoch) of each step, to measure start-up speed.
 void trace(const char* what)
@@ -402,7 +412,8 @@ public:
         if (!m_gameLock->tryLock(0))
             return 0;
 
-        start();
+        QDir().mkpath(m_inst.dir + "/.obsidian");
+        QTimer::singleShot(0, this, [this] { startWhenFree(); });
         return QCoreApplication::exec();
     }
 
@@ -427,8 +438,18 @@ private:
             Account a = acc;
             Instance i = inst;
             QString err;
+            // An update that was cut off, or that the player wants undone.
+            const bool undoAsked = QFile::remove(ModUpdates::undoRequestFile(i));
+            if (ModUpdates::interrupted(i) || undoAsked) {
+                QStringList back;
+                QString e;
+                if (!ModUpdates::undo(i, back, e))
+                    fprintf(stderr, "Undoing the update: %s\n", qPrintable(e));
+            }
+            QString accountError;
+            bool signIn = false;
             if (a.isMicrosoft() && a.expiresAt < QDateTime::currentSecsSinceEpoch() + 300) {
-                if (MsAuth::refreshAccount(settings.clientId, a, err)) {
+                if (MsAuth::refreshAccount(settings.clientId, a, err, &signIn)) {
                     AccountStore store;
                     store.load();
                     if (accIndex < store.accounts.size() && store.accounts[accIndex].uuid == a.uuid) {
@@ -437,6 +458,9 @@ private:
                     }
                 } else {
                     fprintf(stderr, "Microsoft session refresh failed: %s\n", qPrintable(err));
+                    if (a.expiresAt < QDateTime::currentSecsSinceEpoch() + 60)
+                        accountError = err;
+                    err.clear();
                 }
             }
             if (!Game::ensureObsidianCore(i, err))
@@ -471,7 +495,7 @@ private:
                     return fail(err);
                 saveCommand(i, settings, cmd);
             }
-            runOnMain([this, cmd, a, i] { launch(cmd, a, i); });
+            runOnMain([this, cmd, a, i, accountError, signIn] { launch(cmd, a, i, accountError, signIn); });
         });
     }
 
@@ -496,7 +520,7 @@ private:
         });
     }
 
-    void launch(LaunchCommand cmd, const Account& acc, Instance prepared)
+    void launch(LaunchCommand cmd, const Account& acc, Instance prepared, const QString& accountError, bool signIn)
     {
         delete m_window;
         m_window = nullptr;
@@ -520,6 +544,10 @@ private:
         // Tell Obsidian Core how to reach us for the account menu.
         cmd.args.prepend("-Dobsidian.instanceDir=" + m_inst.dir);
         cmd.args.prepend("-Dobsidian.app=" + QCoreApplication::applicationFilePath());
+        if (!accountError.isEmpty()) { // shown in the main menu
+            cmd.args.prepend("-Dobsidian.accountError=" + accountError.simplified().left(200));
+            cmd.args.prepend(QStringLiteral("-Dobsidian.accountSignIn=") + (signIn ? "true" : "false"));
+        }
         m_plain = cmd;
         m_aot = applyAot(m_inst, cmd);
         QFile::remove(m_inst.dir + kRestartFlag);
@@ -528,10 +556,14 @@ private:
         m_proc->setProgram(cmd.program);
         m_proc->setArguments(cmd.args);
         m_proc->setWorkingDirectory(cmd.workDir);
-        // The game writes logs/latest.log itself; its console output isn't needed.
+        // The game writes logs/latest.log itself. Its error output is kept: Java's and Fabric's own errors go there.
         m_proc->setStandardOutputFile(QProcess::nullDevice());
-        m_proc->setStandardErrorFile(QProcess::nullDevice());
-        connect(m_proc, &QProcess::finished, this, [this](int code, QProcess::ExitStatus) { finished(code); });
+        QDir().mkpath(m_inst.dir + "/logs");
+        m_proc->setStandardErrorFile(m_inst.dir + kConsoleLog);
+        QFile::remove(m_inst.dir + kMenuMark);
+        m_launchJars = jarsIn(m_inst);
+        m_started = QDateTime::currentDateTime().addSecs(-1);
+        connect(m_proc, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) { finished(code, status); });
         connect(m_proc, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
             if (e == QProcess::FailedToStart) {
                 showError("Java could not be started: " + m_proc->errorString());
@@ -543,7 +575,22 @@ private:
         trace("java started");
     }
 
-    void finished(int code)
+    // Minecraft reached its menu (Obsidian Core leaves a mark).
+    bool reachedMenu(qint64 secs) const
+    {
+        if (!QFileInfo::exists(m_inst.modsDir() + "/" + kCoreFile)) // turned off by the player: no mark to go by
+            return secs >= 60;
+        return QFileInfo::exists(m_inst.dir + kMenuMark);
+    }
+
+    static QStringList jarsIn(const Instance& inst)
+    {
+        return QDir(inst.modsDir()).entryList({"*.jar"}, QDir::Files, QDir::Name);
+    }
+
+    QString lastGoodFile() const { return m_inst.dir + "/.obsidian/last-good.json"; }
+
+    void finished(int code, QProcess::ExitStatus status)
     {
         const qint64 secs = m_clock.elapsed() / 1000;
         m_proc->deleteLater();
@@ -556,8 +603,14 @@ private:
             Instance updated = *cur;
             updated.playSeconds += secs;
             mgr.save(updated);
+            m_inst = updated; // mods may have been changed in the Mods tab
         }
 
+        const bool ready = reachedMenu(secs);
+        if (ready) {
+            ModUpdates::confirm(m_inst);
+            writeJsonFile(lastGoodFile(), {{"jars", QJsonArray::fromStringList(m_launchJars)}});
+        }
         if (QFile::remove(m_inst.dir + kRestartFlag)) { // new mods need a restart
             start();
             return;
@@ -565,45 +618,190 @@ private:
         if (m_aot == Aot::Record)
             buildAotCache(m_inst, m_plain); // ~15 s, nothing on screen
 
-        // 130/143: the game was told to close (Ctrl+C, shutdown, logout), not a crash.
-        const bool askedToClose = code == 130 || code == 143;
-        if (code != 0 && !askedToClose && secs < 15) {
-            showError(QStringLiteral("Minecraft closed unexpectedly (exit code %1).\n\n%2\n\nFull log: %3")
-                          .arg(code)
-                          .arg(logTail(m_inst, 12), m_inst.dir + "/logs/latest.log"));
-            QCoreApplication::exit(1);
+        // 130/143 (or SIGINT/SIGTERM): the game was told to close (Ctrl+C, shutdown, logout), not a crash.
+        const bool askedToClose = status == QProcess::CrashExit ? code == 2 || code == 15 : code == 130 || code == 143;
+        const bool crashed = (code != 0 || status == QProcess::CrashExit) && !askedToClose;
+        if (crashed && (ready ? crashDialog(code, status) : startFailed(code, status))) {
+            m_settings.load();
+            start();
             return;
         }
+        update();
+    }
 
-        // Check for Fabric and mod updates now, while nobody is waiting; they apply next start.
+    // Minecraft never got to its menu: undo an update, or turn off what was added. True: start again.
+    bool startFailed(int code, QProcess::ExitStatus status)
+    {
+        if (ModUpdates::untested(m_inst)) {
+            QStringList back;
+            QString err;
+            if (ModUpdates::undo(m_inst, back, err) || !back.isEmpty())
+                return ask("Minecraft did not start after an update, so the update was undone.",
+                           "Back to:\n" + back.join('\n') + (err.isEmpty() ? QString() : "\n\n" + err)
+                               + "\n\nThese versions won't be installed again; newer ones will.");
+        }
+        const QJsonObject good = readJsonFile(lastGoodFile());
+        QStringList added;
+        if (!good.isEmpty())
+            for (const QString& jar : std::as_const(m_launchJars)) {
+                bool managed = jar == kCoreFile;
+                for (const auto& t : std::as_const(m_inst.mods))
+                    managed = managed || (t.managed && t.file == jar);
+                if (!managed && !good["jars"].toArray().contains(jar))
+                    added << jar;
+            }
+        if (!added.isEmpty()) {
+            QMessageBox box(QMessageBox::Warning, "Obsidian Client", "Minecraft did not start with the newly added mods.");
+            box.setInformativeText(added.join('\n') + "\n\n" + crashReason(code, status));
+            auto* off = box.addButton("Turn them off and start", QMessageBox::AcceptRole);
+            auto* again = box.addButton("Start again", QMessageBox::ActionRole);
+            box.addButton(QMessageBox::Close);
+            box.exec();
+            if (box.clickedButton() == off)
+                for (const QString& jar : std::as_const(added)) {
+                    const QString p = m_inst.modsDir() + "/" + jar;
+                    QFile::remove(p + ".disabled");
+                    QFile::rename(p, p + ".disabled");
+                }
+            return box.clickedButton() == off || box.clickedButton() == again;
+        }
+        return crashDialog(code, status);
+    }
+
+    static bool ask(const QString& text, const QString& more)
+    {
+        QMessageBox box(QMessageBox::Warning, "Obsidian Client", text);
+        box.setInformativeText(more);
+        auto* again = box.addButton("Start again", QMessageBox::AcceptRole);
+        box.addButton(QMessageBox::Close);
+        box.exec();
+        return box.clickedButton() == again;
+    }
+
+    // The newest file in dir that was written while this game ran.
+    QString newest(const QString& dir, const QString& pattern) const
+    {
+        const QFileInfoList l = QDir(dir).entryInfoList({pattern}, QDir::Files, QDir::Time);
+        return !l.isEmpty() && l.first().lastModified() >= m_started ? l.first().filePath() : QString();
+    }
+
+    QString crashFile() const
+    {
+        QString f = newest(m_inst.dir + "/crash-reports", "*.txt");
+        if (f.isEmpty())
+            f = newest(m_inst.dir, "hs_err_pid*.log");
+        return f;
+    }
+
+    // One or two lines that say what happened.
+    QString crashReason(int code, QProcess::ExitStatus status) const
+    {
+        if (status == QProcess::CrashExit && code == 9)
+            return "The system stopped Minecraft, perhaps because the computer ran out of memory.";
+        QFile f(crashFile());
+        if (f.fileName().contains("/crash-reports/") && f.open(QIODevice::ReadOnly)) {
+            const QStringList lines = QString::fromUtf8(f.read(64 * 1024)).split('\n');
+            for (int i = 0; i < lines.size(); ++i)
+                if (lines[i].startsWith("Description: ")) {
+                    QString r = lines[i].mid(13);
+                    for (int j = i + 1; j < lines.size(); ++j)
+                        if (!lines[j].trimmed().isEmpty())
+                            return r + "\n" + lines[j].trimmed().left(300);
+                    return r;
+                }
+        }
+        f.close();
+        if (f.fileName().contains("hs_err_pid"))
+            return "Java itself crashed (often a graphics driver or a native library).";
+        // Java's and Fabric's own errors, from before Minecraft writes a log.
+        QFile con(m_inst.dir + kConsoleLog);
+        if (con.open(QIODevice::ReadOnly)) {
+            const QString text = QString::fromUtf8(con.readAll()).trimmed();
+            static const QRegularExpression problem("Exception|Error|error:|Could not");
+            if (text.contains(problem))
+                return text.right(900);
+        }
+        return logTail(m_inst, 12);
+    }
+
+    bool crashDialog(int code, QProcess::ExitStatus status)
+    {
+        QMessageBox box(QMessageBox::Warning, "Obsidian Client", "Minecraft crashed.");
+        const QString report = crashFile();
+        const QString file = report.isEmpty() ? m_inst.dir + "/logs/latest.log" : report;
+        box.setInformativeText(crashReason(code, status) + "\n\n"
+                               + (status == QProcess::CrashExit ? QStringLiteral("Signal %1").arg(code)
+                                                                : QStringLiteral("Exit code %1").arg(code))
+                               + "\n" + file);
+        auto* again = box.addButton("Start again", QMessageBox::AcceptRole);
+        auto* open = box.addButton(report.isEmpty() ? "Open log" : "Open report", QMessageBox::ActionRole);
+        box.addButton(QMessageBox::Close);
+        for (;;) {
+            box.exec();
+            if (box.clickedButton() != open)
+                break;
+            QDesktopServices::openUrl(QUrl::fromLocalFile(file));
+        }
+        return box.clickedButton() == again;
+    }
+
+    // Back up worlds and check for Fabric and mod updates now, while nobody is waiting; they apply next start.
+    // The update lock is taken before the game lock is given up, so a game that is started meanwhile waits for it,
+    // and asks for it to stop.
+    void update()
+    {
+        m_updateLock = std::make_unique<QLockFile>(m_inst.dir + kUpdateLock);
+        m_updateLock->setStaleLockTime(0);
+        if (!m_updateLock->tryLock(0)) {
+            QCoreApplication::exit(0);
+            return;
+        }
+        QFile::remove(m_inst.dir + kStopUpdate);
         m_gameLock->unlock();
-        const Instance inst = m_inst;
+        auto* watch = new QTimer(this);
+        connect(watch, &QTimer::timeout, this, [this] {
+            if (QFileInfo::exists(m_inst.dir + kStopUpdate)) {
+                m_stop = true;
+                Http::cancelAll();
+            }
+        });
+        watch->start(50);
+        m_settings.load(); // may have been changed in the game
+        Instance inst = m_inst;
         const LauncherSettings settings = m_settings;
-        runInBackground([inst, settings] {
-            updateMods(inst, settings);
-            runOnMain([] { QCoreApplication::exit(0); });
+        runInBackground([this, inst, settings]() mutable {
+            QString err;
+            Worlds::backUp(inst, settings.worldBackups, false, err, &m_stop);
+            if (settings.autoUpdate && !m_stop) {
+                QString e;
+                if (!ModUpdates::run(inst, settings, e, &m_stop) && !e.isEmpty())
+                    err = e;
+            }
+            if (!err.isEmpty())
+                fprintf(stderr, "Update: %s\n", qPrintable(err));
+            writeJsonFile(inst.dir + "/.obsidian/update-status.json", {{"error", m_stop ? QString() : err}});
+            runOnMain([this] {
+                m_updateLock->unlock();
+                QCoreApplication::exit(0);
+            });
         });
     }
 
-    // Fabric + optimization mod updates. Only called while the game is not running.
-    static void updateMods(const Instance& inst, const LauncherSettings& settings)
+    // An update from the last session may still be running: have it stop, then start.
+    void startWhenFree()
     {
-        Instance i = inst;
-        QString err, versionId = i.mcVersion;
-        if (Fabric::ensureProfile(settings.gameDir, i, true, versionId, err))
-            Modrinth::syncObsidianMods(i, [](const QString&) {}, err, nullptr);
-        runOnMain([i] {
-            InstanceManager mgr;
-            mgr.setBaseDir(LauncherSettings::instancesDir());
-            mgr.load();
-            if (Instance* cur = mgr.find(i.id)) {
-                Instance updated = *cur;
-                updated.loaderVersion = i.loaderVersion;
-                for (auto it = i.mods.begin(); it != i.mods.end(); ++it)
-                    updated.mods.insert(it.key(), it.value());
-                mgr.save(updated);
-            }
-        });
+        auto lock = std::make_shared<QLockFile>(m_inst.dir + kUpdateLock);
+        lock->setStaleLockTime(0);
+        if (lock->tryLock(0)) {
+            lock->unlock();
+            QFile::remove(m_inst.dir + kStopUpdate);
+            start();
+            return;
+        }
+        QFile f(m_inst.dir + kStopUpdate);
+        if (f.open(QIODevice::WriteOnly))
+            f.close();
+        QTimer::singleShot(50, this, [this] { startWhenFree(); });
     }
 
     LauncherSettings m_settings;
@@ -614,6 +812,10 @@ private:
     LaunchCommand m_plain;
     Aot m_aot = Aot::None;
     QElapsedTimer m_clock;
+    QDateTime m_started;
+    QStringList m_launchJars;
+    std::unique_ptr<QLockFile> m_updateLock;
+    std::atomic_bool m_stop{false};
 };
 
 } // namespace
@@ -737,7 +939,11 @@ bool Game::ensureObsidianCore(Instance& inst, QString& err)
             return false;
         }
     }
-    inst.mods.insert(kCoreKey, TrackedMod{kCoreFile, hash, true});
+    TrackedMod core;
+    core.file = kCoreFile;
+    core.versionId = hash;
+    core.managed = true;
+    inst.mods.insert(kCoreKey, core);
     return true;
 }
 

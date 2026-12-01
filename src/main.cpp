@@ -1,4 +1,5 @@
 #include "Accounts.h"
+#include "ClientCli.h"
 #include "Game.h"
 #include "ModsCli.h"
 #include "Settings.h"
@@ -21,13 +22,19 @@ int main(int argc, char* argv[])
         args << QString::fromLocal8Bit(argv[i]);
 
     // Commands used by Obsidian Core's account menu and for setup: no GUI needed.
-    if (args.value(0) == "--account" || args.value(0) == "--mods" || args.value(0) == "--set-client-id") {
+    if (QStringList{"--account", "--mods", "--textures", "--settings", "--trash", "--set-client-id"}.contains(args.value(0))) {
         QCoreApplication app(argc, argv);
         setAppInfo();
         if (args.value(0) == "--account")
             return Accounts::cli(args.mid(1));
         if (args.value(0) == "--mods")
             return ModsCli::run(args.mid(1));
+        if (args.value(0) == "--textures")
+            return ClientCli::textures(args.mid(1));
+        if (args.value(0) == "--settings")
+            return ClientCli::settings(args.mid(1));
+        if (args.value(0) == "--trash")
+            return ClientCli::trash(args.mid(1));
         LauncherSettings s;
         s.load();
         s.clientId = args.value(1).trimmed();

@@ -1,8 +1,13 @@
 package io.github.wojtacho.obsidian.menu;
 
 import io.github.wojtacho.obsidian.ObsidianConfig;
+import io.github.wojtacho.obsidian.account.AccountProblem;
 import io.github.wojtacho.obsidian.account.AccountScreen;
 import io.github.wojtacho.obsidian.account.AppBridge;
+import io.github.wojtacho.obsidian.account.MicrosoftLoginScreen;
+import io.github.wojtacho.obsidian.account.SessionSwitcher;
+import io.github.wojtacho.obsidian.gallery.GalleryScreen;
+import io.github.wojtacho.obsidian.settings.SettingsScreen;
 import com.mojang.blaze3d.platform.cursor.CursorTypes;
 import io.github.wojtacho.obsidian.scene.MenuScene;
 import io.github.wojtacho.obsidian.ui.Heads;
@@ -27,10 +32,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.world.level.storage.LevelSummary;
 
-import java.io.File;
 import java.text.DateFormat;
-import java.time.LocalDate;
-import java.time.format.TextStyle;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
@@ -38,12 +40,12 @@ import java.util.Locale;
 import java.util.function.Consumer;
 
 /**
- * Obsidian Client's main menu: a top bar with Play, Mods and Stats, over the 3D village (MenuScene). Minecraft's
+ * Obsidian Client's main menu: a top bar with Play, Mods, Textures and Stats, over the 3D village (MenuScene). Minecraft's
  * own title-screen buttons (and the ones other mods add) exist but are hidden; this menu presses them, and
  * those without a place of their own are listed under "More".
  */
 public final class MainMenu {
-	public enum Tab { PLAY, MODS, STATS }
+	public enum Tab { PLAY, MODS, TEXTURES, STATS }
 
 	public static final int BAR = 30, FOOT = 14, M = 14;
 
@@ -61,6 +63,8 @@ public final class MainMenu {
 	private static List<LevelSummary> worlds; // newest first; null while loading
 	private ServerList servers;
 	private ModsTab mods;
+	private TexturesTab textures;
+	private StatsTab stats;
 
 	public MainMenu(Screen screen, List<AbstractButton> vanilla, Consumer<AbstractWidget> add) {
 		this.screen = screen;
@@ -122,7 +126,14 @@ public final class MainMenu {
 				mods = new ModsTab(mc, M, BAR + 8, w - 2 * M, h - BAR - FOOT - 16, add, this::rebuild);
 				mods.build();
 			}
-			case STATS -> PlayTime.allTime();
+			case TEXTURES -> {
+				textures = new TexturesTab(mc, screen, M, BAR + 8, w - 2 * M, h - BAR - FOOT - 16, add, this::rebuild);
+				textures.build();
+			}
+			case STATS -> {
+				stats = new StatsTab(mc, screen, M, BAR + 8, w - 2 * M, h - BAR - FOOT - 16, add, this::rebuild);
+				stats.build();
+			}
 		}
 		if (moreOpen) {
 			int y = BAR + 2;
@@ -148,7 +159,7 @@ public final class MainMenu {
 
 	private void topBar() {
 		// Tabs, centred.
-		String[] names = {"Play", "Mods", "Stats"};
+		String[] names = {"Play", "Mods", "Textures", "Stats"};
 		int gap = w < 500 ? 12 : 20;
 		int total = gap * (names.length - 1);
 		for (String n : names) {
@@ -204,6 +215,8 @@ public final class MainMenu {
 		}));
 		rx -= 17;
 		add.accept(Spot.icon(rx, 8, 14, "settings", "Options", () -> mc.gui.setScreen(new OptionsScreen(screen, mc.options))));
+		rx -= 17;
+		add.accept(Spot.icon(rx, 8, 14, "sliders-horizontal", "Obsidian settings", () -> mc.gui.setScreen(new SettingsScreen(screen))));
 		if (w >= 640) {
 			for (String[] e : new String[][] {{"languages", "options.language"}, {"accessibility", "options.accessibility"}}) {
 				AbstractButton b = vanilla(e[1]);
@@ -282,6 +295,11 @@ public final class MainMenu {
 			}
 		}).tip("Real FPS of this menu. Click to switch the FPS counter in the game " + (ObsidianConfig.get().fpsCounter ? "off" : "on") + "."));
 
+		if (!AccountProblem.text().isEmpty()) { // the Microsoft session could not be refreshed
+			add.accept(Spot.button(M + 6, problemY() + 27, 70, 14, AccountProblem.signIn() ? "Sign in again" : "Try again", null, true, Ui.SMALL, this::solveProblem)
+					.enabled(!solving && AppBridge.available()));
+		}
+
 		// Bottom left: account, screenshots and sound
 		int ly = h - FOOT - 4 - 28;
 		add.accept(new Spot(M, ly, 106, 28, "Player " + mc.getUser().getName(), this::accounts, (g, s, hot) -> {
@@ -292,12 +310,35 @@ public final class MainMenu {
 			Ui.text(g, "You", s.getX() + 27, s.getY() + 20, Ui.SMALL, false, Theme.MUTED);
 			Ui.icon(g, "users", s.getX() + 90, s.getY() + 9, 10, hot ? 0xFFFFFFFF : Theme.MUTED);
 		}).tip("Switch account"));
-		add.accept(Spot.icon(M + 115, ly + 7, 14, "image", "Screenshots", () -> {
-			File dir = new File(mc.gameDirectory, "screenshots");
-			dir.mkdirs();
-			com.mojang.blaze3d.Blaze3D.openPath(dir.toPath());
-		}));
+		add.accept(Spot.icon(M + 115, ly + 7, 14, "image", "Screenshots", () -> mc.gui.setScreen(new GalleryScreen(screen))));
 		add.accept(Spot.icon(M + 134, ly + 7, 14, "volume-2", "Music & sounds", () -> mc.gui.setScreen(new SoundOptionsScreen(screen, mc.options))));
+	}
+
+	private static boolean solving;
+
+	private int problemY() {
+		return h - FOOT - 4 - 28 - 26 - 50;
+	}
+
+	private void solveProblem() {
+		if (AccountProblem.signIn()) {
+			mc.gui.setScreen(new MicrosoftLoginScreen(new AccountScreen(screen)));
+			return;
+		}
+		solving = true;
+		rebuild();
+		AppBridge.session(mc.getUser().getProfileId().toString().replace("-", ""))
+				.thenCompose(s -> SessionSwitcher.switchTo(mc, s))
+				.whenComplete((ok, err) -> mc.execute(() -> {
+					solving = false;
+					if (err != null) {
+						Throwable c = err.getCause() != null ? err.getCause() : err;
+						AccountProblem.changed(c.getMessage() != null ? c.getMessage() : c.toString());
+					}
+					if (mc.gui.screen() == screen) {
+						rebuild();
+					}
+				}));
 	}
 
 	private LevelSummary newest() {
@@ -396,7 +437,8 @@ public final class MainMenu {
 		switch (tab) {
 			case PLAY -> drawPlay(g);
 			case MODS -> mods.draw(g);
-			case STATS -> drawStats(g);
+			case TEXTURES -> textures.draw(g);
+			case STATS -> stats.draw(g);
 		}
 
 		// Footer
@@ -456,6 +498,12 @@ public final class MainMenu {
 		Ui.text(g, Ui.fit(sub, max, Ui.SMALL, false), tx, mid - 2, Ui.SMALL, false, Theme.MUTED);
 		Ui.text(g, count + " saved", cx + 8, cy + ch - 15, Ui.SMALL, false, Theme.MUTED);
 
+		if (!AccountProblem.text().isEmpty()) {
+			int py = problemY();
+			Ui.round(g, M, py, 190, 46, 7, 0xF2231419, 0x80FF8A8A);
+			Ui.text(g, "Not signed in to Microsoft", M + 7, py + 9, Ui.SMALL, true, Theme.ERROR);
+			Ui.text(g, Ui.fit(AccountProblem.text(), 176, Ui.SMALL, false), M + 7, py + 20, Ui.SMALL, false, Theme.TEXT);
+		}
 		int ly = h - FOOT - 4 - 28;
 		Ui.round(g, M + 111, ly, 41, 28, 7, Ui.PANEL, Ui.PANEL_BORDER);
 		Ui.round(g, M, ly - 26, 152, 22, 7, Ui.PANEL, ObsidianConfig.get().fpsCounter ? 0x669068FF : Ui.PANEL_BORDER);
@@ -465,50 +513,10 @@ public final class MainMenu {
 		Ui.right(g, fps == 0 ? "" : String.format(Locale.ROOT, "%.1f ms", 1000f / fps), M + 145, ly - 15, Ui.SMALL, false, Theme.MUTED);
 	}
 
-	private void drawStats(GuiGraphicsExtractor g) {
-		int pw = Math.min(520, w - 2 * M), px = (w - pw) / 2, y = BAR + 22;
-		Ui.text(g, "Stats", px, y, Ui.BIG, true, 0xFFFFFFFF);
-		Ui.right(g, "Time spent in worlds and on servers", px + pw, y + 1, Ui.SMALL, false, Theme.MUTED);
-		y += 14;
-		String[][] cards = {
-				{"Today", PlayTime.text(PlayTime.today())}, {"This week", PlayTime.text(PlayTime.week())},
-				{"All time", PlayTime.text(PlayTime.allTime())}, {"Longest session", PlayTime.text(PlayTime.longest())}};
-		int gap = 8, cw = (pw - 3 * gap) / 4;
-		for (int i = 0; i < 4; i++) {
-			int x = px + i * (cw + gap);
-			Ui.round(g, x, y, cw, 44, 7, Ui.PANEL, i == 2 ? 0x809068FF : Ui.PANEL_BORDER);
-			Ui.text(g, Ui.fit(cards[i][0], cw - 16, Ui.SMALL, false), x + 9, y + 13, Ui.SMALL, false, Theme.MUTED);
-			int size = Ui.width(cards[i][1], Ui.BIG, true) <= cw - 16 ? Ui.BIG : Ui.NORMAL;
-			Ui.text(g, Ui.fit(cards[i][1], cw - 14, size, true), x + 9, y + 30, size, true, 0xFFFFFFFF);
-		}
-		y += 52;
-		int gh = h - FOOT - 8 - y;
-		Ui.round(g, px, y, pw, gh, 7, Ui.PANEL, Ui.PANEL_BORDER);
-		Ui.text(g, "This week", px + 10, y + 14, Ui.NORMAL, true, Theme.TEXT);
-		Ui.right(g, PlayTime.sessions() + (PlayTime.sessions() == 1 ? " session" : " sessions"), px + pw - 10, y + 14, Ui.SMALL, false, Theme.MUTED);
-		long max = 1;
-		LocalDate mon = PlayTime.weekStart();
-		for (int i = 0; i < 7; i++) {
-			max = Math.max(max, PlayTime.day(mon.plusDays(i)));
-		}
-		int bottom = y + gh - 20, area = bottom - (y + 38), slot = (pw - 20) / 7, bw = Math.min(34, slot - 10);
-		for (int i = 0; i < 7; i++) {
-			LocalDate d = mon.plusDays(i);
-			long v = PlayTime.day(d);
-			int cx = px + 10 + i * slot + slot / 2;
-			int bh = v == 0 ? 2 : Math.max(4, (int) (area * v / max));
-			boolean today = d.equals(LocalDate.now());
-			Ui.round(g, cx - bw / 2, bottom - bh, bw, bh, 3, v == 0 ? 0x24FFFFFF : today ? Theme.ACCENT : 0xB36A4BC4);
-			if (v > 0) {
-				Ui.centered(g, Ui.fit(PlayTime.text(v), slot, Ui.SMALL, false), cx, bottom - bh - 7, Ui.SMALL, false, Theme.MUTED);
-			}
-			Ui.centered(g, d.getDayOfWeek().getDisplayName(TextStyle.SHORT, Locale.ENGLISH), cx, bottom + 10, Ui.SMALL, today, today ? 0xFFFFFFFF : Theme.MUTED);
-		}
-	}
-
 	/** Nothing of the menu is at this place, so the mouse belongs to the scene. */
 	private boolean overScene(double x, double y) {
-		if (y < BAR || y > h - FOOT || x > w - M - cardW() && y > h - FOOT - 4 - cardH() || x < M + 156 && y > h - FOOT - 4 - 58) {
+		if (y < BAR || y > h - FOOT || x > w - M - cardW() && y > h - FOOT - 4 - cardH() || x < M + 156 && y > h - FOOT - 4 - 58
+				|| !AccountProblem.text().isEmpty() && x < M + 190 && y > problemY()) {
 			return false;
 		}
 		return !moreOpen;
@@ -556,11 +564,13 @@ public final class MainMenu {
 			MenuScene.zoom(dy);
 			return true;
 		}
-		return tab == Tab.MODS && mods != null && mods.scrolled(dy);
+		return tab == Tab.MODS && mods != null && mods.scrolled(dy)
+				|| tab == Tab.TEXTURES && textures != null && textures.scrolled(dy)
+				|| tab == Tab.STATS && stats != null && stats.scrolled(dy);
 	}
 
 	public boolean enter() {
-		return tab == Tab.MODS && mods != null && mods.enter();
+		return tab == Tab.MODS && mods != null && mods.enter() || tab == Tab.TEXTURES && textures != null && textures.enter();
 	}
 
 	/** Clicking elsewhere closes "More". */

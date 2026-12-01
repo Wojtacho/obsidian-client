@@ -36,11 +36,54 @@ const QList<OptimizationMod>& obsidianMods()
 
 // ------------------------------------------------------------------ Instance
 
+QJsonObject TrackedMod::toJson() const
+{
+    QJsonObject o{{"file", file}, {"versionId", versionId}, {"managed", managed}};
+    if (automatic)
+        o["automatic"] = true;
+    if (!deps.isEmpty())
+        o["deps"] = QJsonArray::fromStringList(deps);
+    return o;
+}
+
+TrackedMod TrackedMod::fromJson(const QJsonObject& o)
+{
+    TrackedMod t;
+    t.file = o["file"].toString();
+    t.versionId = o["versionId"].toString();
+    t.managed = o["managed"].toBool();
+    t.automatic = o["automatic"].toBool();
+    for (const auto& d : o["deps"].toArray())
+        t.deps << d.toString();
+    return t;
+}
+
+QString Instance::jarOf(const TrackedMod& t) const
+{
+    if (t.file.isEmpty())
+        return {};
+    const QString p = modsDir() + "/" + t.file;
+    return QFileInfo::exists(p) ? p : QFileInfo::exists(p + ".disabled") ? p + ".disabled" : QString();
+}
+
+static QJsonObject trackedToJson(const QHash<QString, TrackedMod>& h)
+{
+    QJsonObject o;
+    for (auto it = h.begin(); it != h.end(); ++it)
+        o[it.key()] = it->toJson();
+    return o;
+}
+
+static QHash<QString, TrackedMod> trackedFromJson(const QJsonObject& o)
+{
+    QHash<QString, TrackedMod> h;
+    for (auto it = o.begin(); it != o.end(); ++it)
+        h.insert(it.key(), TrackedMod::fromJson(it.value().toObject()));
+    return h;
+}
+
 QJsonObject Instance::toJson() const
 {
-    QJsonObject mods;
-    for (auto it = this->mods.begin(); it != this->mods.end(); ++it)
-        mods[it.key()] = QJsonObject{{"file", it->file}, {"versionId", it->versionId}, {"managed", it->managed}};
     return {
         {"name", name},
         {"mcVersion", mcVersion},
@@ -50,7 +93,8 @@ QJsonObject Instance::toJson() const
         {"created", double(created)},
         {"lastPlayed", double(lastPlayed)},
         {"playSeconds", double(playSeconds)},
-        {"mods", mods},
+        {"mods", trackedToJson(mods)},
+        {"packs", trackedToJson(packs)},
     };
 }
 
@@ -65,11 +109,8 @@ Instance Instance::fromJson(const QJsonObject& o)
     i.created = qint64(o["created"].toDouble());
     i.lastPlayed = qint64(o["lastPlayed"].toDouble());
     i.playSeconds = qint64(o["playSeconds"].toDouble());
-    const QJsonObject mods = o["mods"].toObject();
-    for (auto it = mods.begin(); it != mods.end(); ++it) {
-        const QJsonObject m = it.value().toObject();
-        i.mods.insert(it.key(), TrackedMod{m["file"].toString(), m["versionId"].toString(), m["managed"].toBool()});
-    }
+    i.mods = trackedFromJson(o["mods"].toObject());
+    i.packs = trackedFromJson(o["packs"].toObject());
     return i;
 }
 

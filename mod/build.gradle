@@ -28,7 +28,7 @@ loom {
 		clientGameTest {
 			vmArg "-Dobsidian.app=${rootDir}/../build/ObsidianClient"
 			// Fabric's test harness crashes with Vulkan (also Minecraft's own --graphicsBackend VULKAN): tests use OpenGL.
-			vmArg "-Dobsidian.config=${rootDir}/src/gametest/test-config.json"
+			vmArg "-Dobsidian.config=${buildDir}/test-config/test-config.json" // a copy: settings are saved to it
 			vmArg "-Dobsidian.instanceDir=${buildDir}/run/test-instance"
 			environmentVariable "XDG_DATA_HOME", "${buildDir}/run/xdg/data"
 			environmentVariable "XDG_CONFIG_HOME", "${buildDir}/run/xdg/config"
@@ -41,6 +41,12 @@ dependencies {
 	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
 	gametestImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 }
+
+tasks.register('testConfig', Copy) {
+	from 'src/gametest/test-config.json'
+	into layout.buildDirectory.dir('test-config')
+}
+tasks.matching { it.name == 'runClientGameTest' }.configureEach { dependsOn 'testConfig' }
 
 processResources {
 	def version = project.version

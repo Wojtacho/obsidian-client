@@ -5,6 +5,7 @@
 #include <QJsonObject>
 #include <QList>
 #include <QString>
+#include <QStringList>
 
 // The one Minecraft version the optimized Obsidian instance runs.
 inline const QString kObsidianMcVersion = "26.3";
@@ -21,6 +22,11 @@ struct TrackedMod {          // a mod installed from Modrinth
     QString file;            // jar file name (without ".disabled")
     QString versionId;
     bool managed = false;    // part of the Obsidian optimization set
+    bool automatic = false;  // only here because another mod needs it
+    QStringList deps;        // project ids it needs
+
+    QJsonObject toJson() const;
+    static TrackedMod fromJson(const QJsonObject& o);
 };
 
 struct Instance {
@@ -35,10 +41,15 @@ struct Instance {
     qint64 lastPlayed = 0;
     qint64 playSeconds = 0;
     QHash<QString, TrackedMod> mods; // Modrinth project id -> file
+    QHash<QString, TrackedMod> packs; // the same for resource packs
 
     bool isFabric() const { return loader == "fabric"; }
     QString loaderLabel() const { return isFabric() ? "Fabric" : "Vanilla"; }
     QString modsDir() const { return dir + "/mods"; }
+    QString packsDir() const { return dir + "/resourcepacks"; }
+    // Where a tracked mod's jar is ("" when it isn't there); disabled mods end in ".disabled".
+    QString jarOf(const TrackedMod& t) const;
+    bool present(const TrackedMod& t) const { return !jarOf(t).isEmpty(); }
     QJsonObject toJson() const;
     static Instance fromJson(const QJsonObject& o);
 };

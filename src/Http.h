@@ -24,6 +24,8 @@ struct HttpResponse {
 };
 
 namespace Http {
+// Aborts running requests and fails new ones (an update gives way to a game start).
+void cancelAll();
 HttpResponse send(const QByteArray& method, const QUrl& url, const QByteArray& body = {},
                   const HttpHeaders& headers = {});
 HttpResponse get(const QUrl& url, const HttpHeaders& headers = {});

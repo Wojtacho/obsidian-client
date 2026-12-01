@@ -48,6 +48,7 @@ public abstract class MinecraftMixin {
 		if (!obsidian$menuReported && mc.gui.overlay() == null
 				&& mc.gui.screen() instanceof net.minecraft.client.gui.screens.TitleScreen) {
 			obsidian$menuReported = true;
+			io.github.wojtacho.obsidian.account.AppBridge.menuReady();
 			io.github.wojtacho.obsidian.ObsidianCore.LOG.info("[obsidian] menu ready (class cache: {})", obsidian$classCacheStats());
 		}
 	}

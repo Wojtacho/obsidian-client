@@ -141,6 +141,33 @@ public final class AppBridge {
 		return CompletableFuture.supplyAsync(() -> runOnce("--mods", args), net.minecraft.util.Util.nonCriticalIoPool());
 	}
 
+	/** The same for texture packs, the app's settings, and moving files to the trash. */
+	public static CompletableFuture<JsonObject> app(String mode, String... args) {
+		return CompletableFuture.supplyAsync(() -> runOnce(mode, args), net.minecraft.util.Util.nonCriticalIoPool());
+	}
+
+	/** "" when the app did what it was asked, otherwise its message. */
+	public static String error(JsonObject o) {
+		return o.has("ok") && o.get("ok").getAsBoolean() ? "" : o.has("error") ? str(o, "error") : "Unknown error";
+	}
+
+	/** Tells the app that this start worked (otherwise it undoes the last mod update). */
+	public static void menuReady() {
+		String dir = System.getProperty("obsidian.instanceDir");
+		if (dir == null) {
+			return;
+		}
+		CompletableFuture.runAsync(() -> {
+			try {
+				Path p = Path.of(dir, ".obsidian", "menu-ready");
+				Files.createDirectories(p.getParent());
+				Files.writeString(p, "1\n");
+			} catch (IOException e) {
+				io.github.wojtacho.obsidian.ObsidianCore.LOG.warn("Could not mark the start as working: {}", e.toString());
+			}
+		}, net.minecraft.util.Util.nonCriticalIoPool());
+	}
+
 	/** Has the app start the game again after it closes. */
 	public static void requestRestart() throws IOException {
 		Files.writeString(Path.of(System.getProperty("obsidian.instanceDir"), ".obsidian-restart"), "mods");

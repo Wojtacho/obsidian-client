@@ -421,6 +421,9 @@ public final class ClassCache {
 		if (Files.isDirectory(config)) {
 			try (Stream<Path> files = Files.walk(config)) {
 				for (Path p : files.filter(Files::isRegularFile).sorted().toList()) {
+					if (p.getFileName().toString().equals("obsidiancore.json")) {
+						continue; // Obsidian Core's own settings are read while running; no mixin depends on them
+					}
 					md.update(config.relativize(p).toString().getBytes(StandardCharsets.UTF_8));
 					md.update(Files.readAllBytes(p));
 				}

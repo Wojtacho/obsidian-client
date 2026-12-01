@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.github.wojtacho.obsidian.ObsidianCore;
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.level.storage.LevelResource;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -13,13 +14,17 @@ import java.nio.file.StandardCopyOption;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.temporal.TemporalAdjusters;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
 import java.util.TreeMap;
 import java.util.stream.Stream;
 
 /**
  * Measures time spent in worlds and on servers (not in menus, not while the game is paused), per day.
  * Stored in {@code <instance>/.obsidian/playtime.json}. Time played in existing worlds before this was
- * introduced is taken once from their statistics, as part of the all-time total.
+ * introduced is taken once from their statistics, as part of the all-time total. Also kept per world and server.
  */
 public final class PlayTime {
 	private static final class Data {
@@ -27,7 +32,32 @@ public final class PlayTime {
 		long before;                                   // ms from world statistics, before tracking
 		long longest;                                  // longest session, ms
 		int sessions;
+		TreeMap<String, Place> places; // "world:<folder>" or "server:<address>"
 	}
+
+	/** One world or server. */
+	public static final class Place {
+		String name = "";
+		TreeMap<String, Long> days = new TreeMap<>();
+		long imported; // ms from the world's statistics, before places were tracked
+		long longest, last; // ms; last: when it was played
+		int sessions, deaths;
+
+		public long total() {
+			return imported + days.values().stream().mapToLong(Long::longValue).sum();
+		}
+
+		public String name() {
+			return name;
+		}
+
+		public long day(LocalDate d) {
+			return days.getOrDefault(d.toString(), 0L);
+		}
+	}
+
+	private static Place place;
+	private static boolean dead;
 
 	private static Data data;
 	private static long last;
@@ -47,6 +77,7 @@ public final class PlayTime {
 		if (mc.level == null) {
 			if (session > 0) { // left a world
 				session = 0;
+				place = null;
 				save();
 			}
 			return;
@@ -57,14 +88,75 @@ public final class PlayTime {
 		Data d = data();
 		if (session == 0) {
 			d.sessions++;
+			place = enter(mc, d);
+			dead = false;
 		}
 		session += step;
+		if (place != null) {
+			place.days.merge(LocalDate.now().toString(), step, Long::sum);
+			place.longest = Math.max(place.longest, session);
+			place.last = System.currentTimeMillis();
+			boolean nowDead = mc.player.isDeadOrDying();
+			if (nowDead && !dead) {
+				place.deaths++;
+			}
+			dead = nowDead;
+		}
 		d.longest = Math.max(d.longest, session);
 		d.days.merge(LocalDate.now().toString(), step, Long::sum);
 		unsaved += step;
 		if (unsaved > 30_000) {
 			save();
 		}
+	}
+
+	/** The world or server being played, counted as visited once more. */
+	private static Place enter(Minecraft mc, Data d) {
+		String key, name;
+		var server = mc.getSingleplayerServer();
+		if (server != null && mc.isLocalServer()) {
+			key = WORLD + server.getWorldPath(LevelResource.ROOT).normalize().getFileName();
+			name = server.getWorldData().getLevelName();
+		} else {
+			var data = mc.getCurrentServer();
+			if (data == null) {
+				return null;
+			}
+			String ip = data.ip == null ? "" : data.ip.toLowerCase(Locale.ROOT).strip();
+			ip = ip.endsWith(":25565") ? ip.substring(0, ip.length() - 6) : ip;
+			key = SERVER + (data.isRealm() ? "realm " + data.name : data.isLan() ? "LAN" : ip);
+			name = data.isLan() ? "LAN worlds" : data.name;
+		}
+		Place p = d.places.computeIfAbsent(key, k -> new Place());
+		p.name = name == null ? "" : name;
+		p.sessions++;
+		return p;
+	}
+
+	public static final String WORLD = "world:", SERVER = "server:";
+
+	public static Map<String, Place> places() {
+		return Collections.unmodifiableMap(data().places);
+	}
+
+	/** Forgets a world or server. The totals stay. */
+	public static void remove(String key) {
+		data().places.remove(key);
+		save();
+	}
+
+	/** Forgets every world or every server. The totals stay. */
+	public static void removeAll(String prefix) {
+		data().places.keySet().removeIf(k -> k.startsWith(prefix));
+		save();
+	}
+
+	/** Starts over: totals, days, worlds and servers. */
+	public static void reset() {
+		data = new Data();
+		data.places = new TreeMap<>();
+		place = null;
+		save();
 	}
 
 	public static long day(LocalDate d) {
@@ -125,34 +217,67 @@ public final class PlayTime {
 			}
 			if (data == null || data.days == null) {
 				data = new Data();
-				data.before = fromWorldStatistics();
+				data.places = fromWorldStatistics();
+				data.before = data.places.values().stream().mapToLong(p -> p.imported).sum();
+				save();
+			} else if (data.places == null) { // from before worlds and servers were told apart
+				data.places = fromWorldStatistics();
 				save();
 			}
 		}
 		return data;
 	}
 
-	/** Sum of "play_time" (ticks) in the statistics of all saved worlds. */
-	private static long fromWorldStatistics() {
+	/** Worlds played before this was introduced, from "play_time" (ticks) in their statistics. */
+	private static TreeMap<String, Place> fromWorldStatistics() {
+		TreeMap<String, Place> out = new TreeMap<>();
 		Path saves = Minecraft.getInstance().gameDirectory.toPath().resolve("saves");
 		if (!Files.isDirectory(saves)) {
-			return 0;
+			return out;
 		}
-		long[] ticks = {0};
-		try (Stream<Path> files = Files.walk(saves, 5)) {
-			files.filter(p -> p.toString().endsWith(".json") && p.getParent().getFileName().toString().equals("stats")).forEach(p -> {
-				try {
-					JsonObject custom = JsonParser.parseString(Files.readString(p)).getAsJsonObject().getAsJsonObject("stats")
-							.getAsJsonObject("minecraft:custom");
-					ticks[0] += custom.get("minecraft:play_time").getAsLong();
-				} catch (Exception ignored) {
-					// another format or no play time
+		try (Stream<Path> worlds = Files.list(saves)) {
+			for (Path w : worlds.filter(Files::isDirectory).toList()) {
+				Place p = new Place();
+				p.name = w.getFileName().toString();
+				p.imported = statistics(p.name).getOrDefault("minecraft:custom/minecraft:play_time", 0L) * 50;
+				if (p.imported > 0) {
+					Path level = w.resolve("level.dat");
+					p.last = Files.exists(level) ? Files.getLastModifiedTime(level).toMillis() : 0;
+					out.put(WORLD + p.name, p);
 				}
-			});
+			}
 		} catch (IOException e) {
 			ObsidianCore.LOG.warn("World statistics: {}", e.toString());
 		}
-		return ticks[0] * 50;
+		return out;
+	}
+
+	/** Minecraft's own statistics of a world, all players together: "category/thing" -> value. Empty when there are none. */
+	static Map<String, Long> statistics(String folder) {
+		Map<String, Long> out = new HashMap<>();
+		Path world = Minecraft.getInstance().gameDirectory.toPath().resolve("saves").resolve(folder);
+		for (String dir : new String[] {"players/stats", "stats"}) {
+			if (!Files.isDirectory(world.resolve(dir))) {
+				continue;
+			}
+			try (Stream<Path> files = Files.list(world.resolve(dir))) {
+				for (Path p : files.filter(f -> f.toString().endsWith(".json")).toList()) {
+					try {
+						JsonObject stats = JsonParser.parseString(Files.readString(p)).getAsJsonObject().getAsJsonObject("stats");
+						for (var category : stats.entrySet()) {
+							for (var e : category.getValue().getAsJsonObject().entrySet()) {
+								out.merge(category.getKey() + "/" + e.getKey(), e.getValue().getAsLong(), Long::sum);
+							}
+						}
+					} catch (Exception ignored) {
+						// another format
+					}
+				}
+			} catch (IOException e) {
+				ObsidianCore.LOG.warn("World statistics: {}", e.toString());
+			}
+		}
+		return out;
 	}
 
 	public static void save() {

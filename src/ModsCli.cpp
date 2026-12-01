@@ -41,8 +41,28 @@ QSet<QString> jarsIn(const QString& dir)
 
 bool present(const Instance& inst, const TrackedMod& t)
 {
-    return !t.file.isEmpty()
-           && (QFileInfo::exists(inst.modsDir() + "/" + t.file) || QFileInfo::exists(inst.modsDir() + "/" + t.file + ".disabled"));
+    return inst.present(t);
+}
+
+// The project whose jar this is; "" for jars that don't come from Modrinth.
+QString projectOf(const Instance& inst, const QString& file)
+{
+    for (auto it = inst.mods.begin(); it != inst.mods.end(); ++it)
+        if (it->file == file)
+            return it.key();
+    return {};
+}
+
+// File names of enabled mods that need the project.
+QStringList neededBy(const Instance& inst, const QString& project, bool enabledOnly)
+{
+    QStringList l;
+    for (auto it = inst.mods.begin(); it != inst.mods.end(); ++it) {
+        const QString jar = inst.jarOf(*it);
+        if (it.key() != project && it->deps.contains(project) && !jar.isEmpty() && !(enabledOnly && jar.endsWith(".disabled")))
+            l << it->file;
+    }
+    return l;
 }
 
 // Reads the instance again and stores only the mod list, so nothing saved meanwhile is lost.
@@ -146,12 +166,35 @@ int ModsCli::run(const QStringList& args)
                 continue;
             if (m.managed || m.baseName == "obsidian-core.jar")
                 return error("This mod is part of Obsidian Client.");
+            const QString project = projectOf(inst, file);
+            if (cmd != "enable" && !project.isEmpty()) {
+                const QStringList needed = neededBy(inst, project, cmd == "disable");
+                if (!needed.isEmpty())
+                    return error(m.name + " is needed by " + needed.join(", ") + ".");
+            }
             if (cmd == "remove") {
                 if (!QFile::remove(m.path))
                     return error("Could not delete " + m.baseName);
-                for (auto it = inst.mods.begin(); it != inst.mods.end();)
-                    it = it->file == file ? inst.mods.erase(it) : std::next(it);
+                inst.mods.remove(project);
+                // Mods that were only installed for it go too.
+                QJsonArray also;
+                for (bool again = true; again;) {
+                    again = false;
+                    for (auto it = inst.mods.begin(); it != inst.mods.end(); ++it) {
+                        if (!it->automatic || it->managed || !neededBy(inst, it.key(), false).isEmpty())
+                            continue;
+                        const QString jar = inst.jarOf(*it);
+                        if (!jar.isEmpty() && !QFile::remove(jar))
+                            continue;
+                        also.append(it->file);
+                        inst.mods.erase(it);
+                        again = true;
+                        break;
+                    }
+                }
                 saveMods(inst);
+                emitJson({{"ok", true}, {"also", also}});
+                return 0;
             } else {
                 QString err;
                 if (!InstanceManager::setModEnabled(m, cmd == "enable", err))

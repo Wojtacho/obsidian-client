@@ -15,7 +15,7 @@ You need to own Minecraft: Java Edition to play online.
 
 * **No launcher window.** Running `ObsidianClient` starts Minecraft straight away. The finished Java command line is
   saved after the first start, so normal starts make no network requests and do no file checks.
-* **Obsidian Client's main menu** with Play, Mods and Stats tabs, over a small interactive 3D village. It isn't a Minecraft
+* **Obsidian Client's main menu** with Play, Mods, Textures and Stats tabs, over a small interactive 3D village. It isn't a Minecraft
   world (no server, no chunks): the village is data in the mod, ray traced by its own shader with moon shadows, lamp light,
   ice reflections, aurora and snow, using the block textures of your resource packs and your skin. Drag to look around,
   scroll to zoom, click the ground to walk there, lamps and windows to switch them, people to make them jump, the crystal
@@ -24,7 +24,15 @@ You need to own Minecraft: Java Edition to play online.
 * **Mods tab:** search and install mods from Modrinth (with required dependencies), turn them off or remove them. Mods
   that don't change Minecraft's code start right away; the others (most: 38 of 41 popular ones) need a restart, because
   Java can't add methods or fields to classes that are already loaded. **Restart now** does it.
-* **Stats tab:** time in worlds and on servers today, this week and in total (`<instance>/.obsidian/playtime.json`).
+  Mods that are marked as incompatible are refused, and removing a mod also removes what only it needed.
+* **Textures tab:** search, install, use and remove resource packs from Modrinth (removed ones go to the trash).
+* **Stats tab:** time in worlds and on servers today, this week and in total, and for every world and server
+  (`<instance>/.obsidian/playtime.json`). Single ones or all can be deleted; worlds and servers themselves are not touched.
+* **Screenshots** (picture icon in the main menu, or the pause menu): grid, large view, copy, delete to the trash.
+* **Settings** (sliders icon, pause menu, or Right Shift in a world): everything in `config/obsidiancore.json`, memory,
+  updates and backups.
+* **Game menu:** centred, icon buttons last. "Obsidian game menu" in the settings switches to Minecraft's own.
+* **Zoom:** hold Z (changeable in Controls); the wheel changes the magnification.
 * **Switch accounts in game, no restart.** Click your name: pick a saved account, add an offline username,
   or sign in with Microsoft, and you play as it right away (like In-Game Account Switcher: Obsidian Core replaces the
   session and everything Minecraft made from it: profile, chat-signing keys, friends, reporting, telemetry, Realms).
@@ -80,10 +88,14 @@ You need to own Minecraft: Java Edition to play online.
   Compared with VSync really off: 1166 / 1150, 1722–1895 / 2500 and 2596–2725 / 3660. `"fpsCounter": false` hides it.
 * **Fullbright:** toggled with B (changeable in Controls). Only lighting changes; Darkness and Blindness still work. Some
   servers forbid it.
-* **Updates in the background.** After the game closes, Fabric and the optimization mods are updated from Modrinth;
-  the updates apply on the next start.
+* **Updates in the background, with a way back.** After the game closes, Fabric, the optimization mods and the player's own
+  mods are updated from Modrinth. New files are downloaded first and swapped in together; starting the game stops a running
+  update. If Minecraft then doesn't reach its menu, the update is undone and those versions are skipped. Settings can undo
+  the last one by hand or turn updates off.
+* **World backups:** before updates and once a day, changed worlds are copied to `<instance>/world-backups` (5 per world;
+  instant and nearly free on btrfs). Restored under Settings > Updates & backups; the replaced world becomes a backup itself.
 * The only windows Obsidian Client shows itself are a progress bar while files are downloaded (first start, updates)
-  and an error message if the game crashes.
+  and an error message if the game crashes (with the reason, the report and *Start again*).
 
 ### Obsidian Core
 
@@ -142,6 +154,7 @@ servers.
 | `ObsidianClient --set-client-id <id>` | Azure app ID for Microsoft login |
 | `ObsidianClient --account list\|select\|add-offline\|remove\|session\|microsoft\|client-id\|set-client-id` | used by the in-game account switcher (JSON output; only `session` prints a token, to the game that asks) |
 | `ObsidianClient --mods search\|icons\|installed\|install\|remove\|enable\|disable` | used by the Mods tab (JSON output) |
+| `ObsidianClient --textures …`, `--settings …`, `--trash …` | used by the Textures tab, the settings and the gallery (JSON output) |
 | `OBSIDIAN_TRACE=1` | print start-up timings |
 | `OBSIDIAN_NO_AOT=1` | start without the AOT cache |
 
@@ -161,6 +174,9 @@ servers.
 | `src/main.cpp` | Command dispatch |
 | `src/Game.*` | Starting the game: saved command line, AOT cache, background updates, download/error windows |
 | `src/ModsCli.*` | `--mods` commands for the Mods tab |
+| `src/ClientCli.*` | `--textures`, `--settings` and `--trash` commands |
+| `src/ModUpdates.*` | Mod and Fabric updates that can be undone |
+| `src/Worlds.*` | World backups |
 | `src/Accounts.*` | `--account` commands for the in-game menu |
 | `src/GameInstaller.*` | Version JSONs (`inheritsFrom`), libraries, natives, assets, Java runtime, command line |
 | `src/Modrinth.*` | Optimization mods from Modrinth (with dependencies) and the Fabric meta API |

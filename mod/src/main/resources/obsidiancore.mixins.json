@@ -30,7 +30,10 @@
 		"FpsCounterMixin",
 		"VsyncDefaultMixin",
 		"FullbrightMixin",
-		"ObsidianKeysMixin"
+		"ObsidianKeysMixin",
+		"ZoomCameraMixin",
+		"ZoomMouseMixin",
+		"PauseScreenMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

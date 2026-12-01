@@ -14,6 +14,7 @@ public abstract class MenuTickMixin {
 	private void obsidian$tick(CallbackInfo ci) {
 		Minecraft mc = (Minecraft) (Object) this;
 		io.github.wojtacho.obsidian.light.Fullbright.tick(mc);
+		io.github.wojtacho.obsidian.settings.SettingsScreen.tick(mc);
 		PlayTime.tick(mc);
 		MenuDebug.tick(mc);
 	}

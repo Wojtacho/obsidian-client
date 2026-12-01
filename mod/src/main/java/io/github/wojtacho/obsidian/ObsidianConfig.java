@@ -33,6 +33,12 @@ public final class ObsidianConfig {
 	public boolean fpsCounter = true;
 	/** Everything bright (toggle key in Controls, B by default). */
 	public boolean fullbright;
+	/** How much the zoom key magnifies. */
+	public float zoom = 4;
+	/** The mouse wheel changes the magnification while zooming. */
+	public boolean zoomScroll = true;
+	/** Zoom in and out gradually. */
+	public boolean zoomSmooth = true;
 	/** VSync has been switched on once. */
 	public boolean vsyncTurnedOn;
 	/** Always use Vulkan: no OpenGL fallback, and no reset of the setting after an unclean shutdown. */
@@ -41,6 +47,8 @@ public final class ObsidianConfig {
 	public boolean brandWindowTitle = true;
 	/** Obsidian Client's main menu (side panel, account card). False: Minecraft's menu with an account button. */
 	public boolean customMainMenu = true;
+	/** The centred game (pause) menu with Obsidian's buttons. False: exactly Minecraft's. */
+	public boolean customPauseMenu = true;
 	/** The interactive 3D village behind the menus. False: Minecraft's panorama. */
 	public boolean menuScene = true;
 
@@ -71,12 +79,18 @@ public final class ObsidianConfig {
 		if (c == null) {
 			c = new ObsidianConfig();
 		}
-		c.signTextDistance = Math.max(0, c.signTextDistance);
-		c.blockEntityDistance = Math.max(0, c.blockEntityDistance);
-		c.signTextDistanceSq = (double) c.signTextDistance * c.signTextDistance;
-		c.blockEntityDistanceSq = (double) c.blockEntityDistance * c.blockEntityDistance;
+		c.apply();
 		c.save(); // so new options show up in the file
 		return c;
+	}
+
+	/** Call after changing distances. */
+	public void apply() {
+		signTextDistance = Math.max(0, signTextDistance);
+		blockEntityDistance = Math.max(0, blockEntityDistance);
+		signTextDistanceSq = (double) signTextDistance * signTextDistance;
+		blockEntityDistanceSq = (double) blockEntityDistance * blockEntityDistance;
+		zoom = zoom >= 1.5f && zoom <= 30 ? zoom : 4; // also NaN
 	}
 
 	public void save() {

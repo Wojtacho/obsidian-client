@@ -29,7 +29,7 @@ bool pollForToken(const QString& clientId, const DeviceCode& dc, const std::atom
 bool loginMinecraft(const QString& msAccessToken, Account& acc, QString& err);
 
 // Uses the stored refresh token to get a fresh Minecraft token.
-bool refreshAccount(const QString& clientId, Account& acc, QString& err);
+bool refreshAccount(const QString& clientId, Account& acc, QString& err, bool* signIn = nullptr);
 
 // Changes the Minecraft: Java Edition profile name (real, account-wide change!).
 bool changeProfileName(Account& acc, const QString& newName, QString& err);

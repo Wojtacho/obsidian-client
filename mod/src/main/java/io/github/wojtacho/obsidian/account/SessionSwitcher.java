@@ -112,6 +112,7 @@ public final class SessionSwitcher {
 		RealmsAvailabilityAccessor.obsidian$setFuture(null);
 		acc.obsidian$setRealmsDataFetcher(new RealmsDataFetcher(RealmsClient.getOrCreate(mc)));
 
+		AccountProblem.solved();
 		mc.updateTitle();
 		ObsidianCore.LOG.info("Now playing as {}", user.getName());
 	}
