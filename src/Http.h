@@ -45,5 +45,8 @@ namespace Downloader {
 using ProgressFn = std::function<void(int done, int total)>;
 // Downloads every task whose file is missing or outdated, in parallel. Blocking.
 bool run(const QList<DownloadTask>& tasks, const ProgressFn& progress, QString& error,
-         const std::atomic_bool* cancel = nullptr, int parallel = 16);
+         const std::atomic_bool* cancel = nullptr, int parallel = 16, bool verify = false);
+// verify: files that are there are checked against their checksum, not only their size.
+// Files downloaded so far by this process.
+int fetched();
 }

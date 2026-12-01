@@ -1,5 +1,6 @@
 package io.github.wojtacho.obsidian.account;
 
+import io.github.wojtacho.obsidian.ui.Tr;
 import io.github.wojtacho.obsidian.ui.Heads;
 import io.github.wojtacho.obsidian.ui.ObsidianButton;
 import io.github.wojtacho.obsidian.ui.Theme;
@@ -36,7 +37,7 @@ public class AccountScreen extends Screen {
 	private int visibleRows = 1;
 
 	public AccountScreen(Screen parent) {
-		super(Component.literal("Accounts"));
+		super(Component.literal(Tr.s("Accounts")));
 		this.parent = parent;
 	}
 
@@ -75,30 +76,30 @@ public class AccountScreen extends Screen {
 				if (!active) {
 					ObsidianButton remove = addRenderableWidget(new ObsidianButton(px + pw - 22, y + (ROW_H - 20) / 2, 22, 20,
 							Component.literal("✕"), ObsidianButton.Style.DANGER, () -> confirmRemove(a)));
-					remove.setTooltip(Tooltip.create(Component.literal("Remove " + a.username())));
+					remove.setTooltip(Tooltip.create(Component.literal(Tr.s("Remove %s", a.username()))));
 					remove.active = !busy;
 				}
 			}
 		}
 
 		int y = controlsTop();
-		nameBox = new EditBox(font, px, y, pw - 74, 20, Component.literal("Offline username"));
+		nameBox = new EditBox(font, px, y, pw - 74, 20, Component.literal(Tr.s("Offline username")));
 		nameBox.setMaxLength(16);
-		nameBox.setHint(Component.literal("Offline username"));
+		nameBox.setHint(Component.literal(Tr.s("Offline username")));
 		nameBox.setValue(typedName);
 		nameBox.setResponder(s -> typedName = s);
 		addRenderableWidget(nameBox);
-		addRenderableWidget(new ObsidianButton(px + pw - 70, y, 70, 20, Component.literal("Add"),
+		addRenderableWidget(new ObsidianButton(px + pw - 70, y, 70, 20, Component.literal(Tr.s("Add")),
 				ObsidianButton.Style.NORMAL, this::addOffline)).active = !busy;
 
 		y += 24;
-		addRenderableWidget(new ObsidianButton(px, y, pw - 74, 20, Component.literal("Sign in with Microsoft"),
+		addRenderableWidget(new ObsidianButton(px, y, pw - 74, 20, Component.literal(Tr.s("Sign in with Microsoft")),
 				ObsidianButton.Style.PRIMARY, this::signInWithMicrosoft)).active = !busy;
-		ObsidianButton appId = addRenderableWidget(new ObsidianButton(px + pw - 70, y, 70, 20, Component.literal("App ID…"),
+		ObsidianButton appId = addRenderableWidget(new ObsidianButton(px + pw - 70, y, 70, 20, Component.literal(Tr.s("App ID…")),
 				ObsidianButton.Style.NORMAL, () -> minecraft.gui.setScreen(new MicrosoftSetupScreen(this, false))));
-		appId.setTooltip(Tooltip.create(Component.literal("The Azure app ID used for Microsoft sign-in")));
+		appId.setTooltip(Tooltip.create(Component.literal(Tr.s("The Azure app ID used for Microsoft sign-in"))));
 
-		addRenderableWidget(new ObsidianButton(width / 2 - 60, height - 32, 120, 20, Component.literal("Done"),
+		addRenderableWidget(new ObsidianButton(width / 2 - 60, height - 32, 120, 20, Component.literal(Tr.s("Done")),
 				ObsidianButton.Style.NORMAL, this::onClose));
 
 		if (accounts == null) {
@@ -120,7 +121,7 @@ public class AccountScreen extends Screen {
 		AppBridge.list().whenComplete((list, err) -> minecraft.execute(() -> {
 			accounts = list;
 			if (err != null) {
-				setStatus("Could not load accounts: " + message(err), Theme.ERROR);
+				setStatus(Tr.s("Could not load accounts: %s", message(err)), Theme.ERROR);
 			}
 			rebuildWidgets();
 		}));
@@ -133,11 +134,11 @@ public class AccountScreen extends Screen {
 	/** Plays as the account right away. Used by the list and after adding or signing in. */
 	public void switchTo(String uuid, String username) {
 		if (!SessionSwitcher.canSwitch(minecraft)) {
-			setStatus("Leave the world to switch accounts.", Theme.ERROR);
+			setStatus(Tr.s("Leave the world to switch accounts."), Theme.ERROR);
 			return;
 		}
 		busy = true;
-		setStatus("Switching to " + username + "…", Theme.MUTED);
+		setStatus(Tr.s("Switching to %s…", username), Theme.MUTED);
 		rebuildWidgets();
 		AppBridge.session(uuid)
 				.thenCompose(s -> SessionSwitcher.switchTo(minecraft, s))
@@ -147,7 +148,7 @@ public class AccountScreen extends Screen {
 						setStatus(message(err), Theme.ERROR);
 					} else {
 						Heads.forget(minecraft.getUser().getProfileId());
-						setStatus("Now playing as " + minecraft.getUser().getName(), Theme.SUCCESS);
+						setStatus(Tr.s("Now playing as %s", minecraft.getUser().getName()), Theme.SUCCESS);
 					}
 					accounts = null;
 					reload();
@@ -159,13 +160,13 @@ public class AccountScreen extends Screen {
 			minecraft.gui.setScreen(this);
 			if (yes) {
 				AppBridge.command("remove", a.uuid()).thenAccept(err -> minecraft.execute(() -> {
-					setStatus(err != null ? err : "Removed " + a.username(), err != null ? Theme.ERROR : Theme.MUTED);
+					setStatus(err != null ? err : Tr.s("Removed %s", a.username()), err != null ? Theme.ERROR : Theme.MUTED);
 					accounts = null;
 					reload();
 				}));
 			}
-		}, Component.literal("Remove " + a.username() + "?"),
-				Component.literal(a.microsoft() ? "You can sign in with Microsoft again later." : "You can add the name again later.")));
+		}, Component.literal(Tr.s("Remove %s?", a.username())),
+				Component.literal(a.microsoft() ? Tr.s("You can sign in with Microsoft again later.") : Tr.s("You can add the name again later."))));
 	}
 
 	private void addOffline() {
@@ -219,21 +220,21 @@ public class AccountScreen extends Screen {
 		pose.scale(1.5f, 1.5f);
 		g.text(font, title, 0, 0, Theme.TEXT, true);
 		pose.popMatrix();
-		g.text(font, "Click an account to play as it. No restart needed.", px, 38, Theme.MUTED, false);
+		g.text(font, Tr.s("Click an account to play as it. No restart needed."), px, 38, Theme.MUTED, false);
 
 		if (accounts == null) {
-			g.text(font, "Loading…", px, listTop() + 4, Theme.DIM, false);
+			g.text(font, Tr.s("Loading…"), px, listTop() + 4, Theme.DIM, false);
 		} else {
 			int n = accounts.accounts().size();
 			if (n == 0) {
-				g.text(font, "No accounts yet: add one below.", px, listTop() + 4, Theme.DIM, false);
+				g.text(font, Tr.s("No accounts yet: add one below."), px, listTop() + 4, Theme.DIM, false);
 			}
 			if (n > visibleRows) {
-				String more = (scroll + 1) + "–" + Math.min(n, scroll + visibleRows) + " of " + n + " (scroll)";
+				String more = (scroll + 1) + "–" + Math.min(n, scroll + visibleRows) + Tr.s(" of ") + n + Tr.s(" (scroll)");
 				g.text(font, more, panelX() + panelW() - 12 - font.width(more), 38, Theme.DIM, false);
 			}
 		}
-		g.text(font, "Add an account", px, controlsTop() - 11, Theme.DIM, false);
+		g.text(font, Tr.s("Add an account"), px, controlsTop() - 11, Theme.DIM, false);
 		if (!status.isEmpty()) {
 			g.centeredText(font, Component.literal(status), width / 2, height - 43, statusColor);
 		}
@@ -254,7 +255,7 @@ public class AccountScreen extends Screen {
 			this.account = account;
 			this.current = current;
 			if (!current) {
-				setTooltip(Tooltip.create(Component.literal("Play as " + account.username())));
+				setTooltip(Tooltip.create(Component.literal(Tr.s("Play as %s", account.username()))));
 			}
 		}
 
@@ -272,8 +273,8 @@ public class AccountScreen extends Screen {
 			Theme.card(g, x, y, w, h, current ? 0xCC1E1830 : hot ? Theme.CARD_HOVER : Theme.CARD, border);
 			Heads.draw(g, SessionSwitcher.parseUuid(account.uuid()), account.username(), account.microsoft(), x + 7, y + 7, 16);
 			g.text(font, account.username(), x + 30, y + 6, Theme.TEXT, false);
-			g.text(font, account.microsoft() ? "Microsoft" : "Offline", x + 30, y + 17, Theme.MUTED, false);
-			String right = current ? "Active" : hot ? "Play »" : "";
+			g.text(font, account.microsoft() ? "Microsoft" : Tr.s("Offline"), x + 30, y + 17, Theme.MUTED, false);
+			String right = current ? Tr.s("Active") : hot ? Tr.s("Play »") : "";
 			if (!right.isEmpty()) {
 				g.text(font, right, x + w - 9 - font.width(right), y + (h - 8) / 2, current ? Theme.ACCENT_TEXT : Theme.MUTED, false);
 			}

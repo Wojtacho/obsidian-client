@@ -2,9 +2,14 @@
 #include "Common.h"
 
 #include <QCryptographicHash>
+#include <QDateTime>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QStandardPaths>
 
 QString Account::displayName() const
@@ -67,10 +72,23 @@ QString AccountStore::filePath()
     return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/accounts.json";
 }
 
+QString AccountStore::backupPath()
+{
+    return filePath() + ".bak";
+}
+
 void AccountStore::load()
 {
     accounts.clear();
-    QJsonObject root = readJsonFile(filePath());
+    bool ok = false;
+    QJsonObject root = readJsonFile(filePath(), &ok);
+    ok = ok && root["accounts"].isArray();
+    m_damaged = !ok && QFileInfo::exists(filePath());
+    if (!ok) {
+        root = readJsonFile(backupPath(), &ok);
+        if (!ok || !root["accounts"].isArray())
+            root = {};
+    }
     for (const auto& v : root["accounts"].toArray())
         accounts.push_back(Account::fromJson(v.toObject()));
     selected = root["selected"].toInt(accounts.isEmpty() ? -1 : 0);
@@ -78,12 +96,30 @@ void AccountStore::load()
         selected = accounts.isEmpty() ? -1 : 0;
 }
 
-void AccountStore::save() const
+// Tokens live in these files: they are private to the user from the moment they exist.
+static bool writePrivate(const QString& path, const QByteArray& data)
+{
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QSaveFile f(path);
+    return f.open(QIODevice::WriteOnly) && f.setPermissions(QFile::ReadOwner | QFile::WriteOwner)
+           && f.write(data) == data.size() && f.commit();
+}
+
+bool AccountStore::save() const
 {
     QJsonArray arr;
     for (const auto& a : accounts)
         arr.append(a.toJson());
-    writeJsonFile(filePath(), {{"accounts", arr}, {"selected", selected}});
-    // Tokens live in this file: keep it private to the user.
-    QFile::setPermissions(filePath(), QFile::ReadOwner | QFile::WriteOwner);
+    const QByteArray data = QJsonDocument(QJsonObject{{"accounts", arr}, {"selected", selected}}).toJson();
+    if (m_damaged) {
+        const QString aside = filePath() + ".damaged-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss-zzz");
+        if (!QFile::rename(filePath(), aside))
+            return false; // never overwrite what may still be recoverable
+        QFile::setPermissions(aside, QFile::ReadOwner | QFile::WriteOwner);
+        m_damaged = false;
+    }
+    if (!writePrivate(filePath(), data))
+        return false;
+    writePrivate(backupPath(), data);
+    return true;
 }

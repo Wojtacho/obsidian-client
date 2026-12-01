@@ -152,6 +152,12 @@ bool Modrinth::latestVersion(const QString& project, const QString& mcVersion, V
     const Query q = {{"loaders", resourcePack ? R"(["minecraft"])" : R"(["fabric"])"},
                      {"game_versions", QStringLiteral(R"(["%1"])").arg(mcVersion)}};
     HttpResponse r = apiGet("/project/" + project + "/version", q);
+    if (r.status == 404 || r.status == 410) { // taken down: nothing to install, but no reason to stop everything else
+        err = project + " no longer exists on Modrinth.";
+        if (noneCompatible)
+            *noneCompatible = true;
+        return false;
+    }
     if (!r.ok()) {
         err = QStringLiteral("Could not query %1 on Modrinth: %2").arg(project, r.errorText());
         return false;
@@ -176,6 +182,8 @@ bool Modrinth::latestVersion(const QString& project, const QString& mcVersion, V
     }
     if (!versionFromJson(pick, out) || !out.filename.endsWith(resourcePack ? ".zip" : ".jar")) {
         err = project + ": version has no usable file";
+        if (noneCompatible)
+            *noneCompatible = true;
         return false;
     }
     return true;
@@ -362,6 +370,26 @@ bool Modrinth::install(Instance& inst, const QString& project, bool managed, con
             return false;
     }
     return installPlan(inst, plan, managed, log, err, cancel);
+}
+
+bool Modrinth::repair(const Instance& inst, const std::function<void(int, int)>& progress, QString& err,
+                      const std::atomic_bool* cancel)
+{
+    QHash<QString, QString> paths; // version id -> file
+    for (const TrackedMod& t : inst.mods)
+        if (!t.versionId.isEmpty() && t.file != "obsidian-core.jar" && inst.present(t))
+            paths.insert(t.versionId, inst.jarOf(t));
+    for (const TrackedMod& t : inst.packs)
+        if (!t.versionId.isEmpty() && !t.file.isEmpty() && QFileInfo::exists(inst.packsDir() + "/" + t.file))
+            paths.insert(t.versionId, inst.packsDir() + "/" + t.file);
+    QList<VersionFile> found;
+    if (!versions(paths.keys(), found, err))
+        return false;
+    QList<DownloadTask> tasks;
+    for (const VersionFile& v : std::as_const(found))
+        if (!v.sha1.isEmpty() && paths.contains(v.versionId))
+            tasks << DownloadTask{v.url, paths.value(v.versionId), v.sha1, v.size};
+    return Downloader::run(tasks, progress, err, cancel, 16, true);
 }
 
 bool Modrinth::syncObsidianMods(Instance& inst, const LogFn& log, QString& err, const std::atomic_bool* cancel)

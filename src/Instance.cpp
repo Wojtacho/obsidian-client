@@ -1,5 +1,6 @@
 #include "Instance.h"
 #include "Common.h"
+#include "Settings.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -194,6 +195,23 @@ bool InstanceManager::remove(const QString& id, QString& err)
     return true;
 }
 
+static QString lockPath()
+{
+    const QString dir = LauncherSettings::instancesDir() + "/" + kObsidianInstanceId + "/.obsidian";
+    QDir().mkpath(dir);
+    return dir + "/changes.lock";
+}
+
+InstanceLock::InstanceLock() : m_lock(lockPath())
+{
+    m_lock.setStaleLockTime(0); // only the lock of a process that is gone is ignored
+}
+
+bool InstanceLock::take(int waitMs)
+{
+    return m_lock.tryLock(waitMs);
+}
+
 void InstanceManager::ensureObsidian()
 {
     Instance* existing = find(kObsidianInstanceId);
@@ -210,7 +228,8 @@ void InstanceManager::ensureObsidian()
     inst.loader = "fabric";
     inst.managed = true;
     QDir().mkpath(inst.modsDir());
-    save(inst);
+    if (!existing || existing->toJson() != inst.toJson()) // most calls only read: they must not undo another's change
+        save(inst);
     // keep the Obsidian instance first in the list
     std::stable_sort(m_list.begin(), m_list.end(), [](const Instance& a, const Instance& b) {
         return a.managed && !b.managed;

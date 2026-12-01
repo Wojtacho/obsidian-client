@@ -55,6 +55,10 @@ using LogFn = std::function<void(const QString&)>;
 bool install(Instance& inst, const QString& projectIdOrSlug, bool managed, const LogFn& log, QString& err,
              const std::atomic_bool* cancel = nullptr);
 
+// Downloads tracked mods and resource packs again whose file does not match Modrinth's checksum.
+// Files that are gone stay gone: the player removed them.
+bool repair(const Instance& inst, const std::function<void(int, int)>& progress, QString& err, const std::atomic_bool* cancel);
+
 // Brings the Obsidian optimization mod set up to date. Network failures are non-fatal
 // when a previous version is already installed.
 bool syncObsidianMods(Instance& inst, const LogFn& log, QString& err, const std::atomic_bool* cancel);

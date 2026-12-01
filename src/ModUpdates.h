@@ -14,6 +14,9 @@ namespace ModUpdates {
 // off the GUI thread. Worlds are backed up first. Returns false (err set) when nothing was changed.
 bool run(Instance& inst, const LauncherSettings& settings, QString& err, const std::atomic_bool* cancel);
 
+// Replaces a resource pack's file name in options.txt, so a pack in use stays in use.
+bool renamePackInOptions(const QString& optionsFile, const QString& from, const QString& to);
+
 // Undoes the last update and saves inst. `changed` lists what was put back (for the player).
 bool undo(Instance& inst, QStringList& changed, QString& err);
 

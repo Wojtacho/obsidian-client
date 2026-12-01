@@ -29,6 +29,7 @@ struct LaunchRequest {
     QString javaPath;      // empty = automatic
     int memoryMb = 4096;
     QString extraJvmArgs;
+    bool verify = false;   // check every file's checksum (repair)
     Account account;
     QHash<QString, VersionEntry> manifest; // remote versions by id
 };

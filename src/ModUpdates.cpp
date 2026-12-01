@@ -9,6 +9,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QSaveFile>
 #include <QSet>
 
 namespace {
@@ -39,6 +41,7 @@ bool store(const Instance& inst)
         return false;
     Instance updated = *cur;
     updated.mods = inst.mods;
+    updated.packs = inst.packs;
     updated.loaderVersion = inst.loaderVersion;
     mgr.save(updated);
     return true;
@@ -48,7 +51,22 @@ struct Change {
     Modrinth::VersionFile to;
     bool managed = false;
     bool automatic = false;
+    bool pack = false; // a resource pack
 };
+
+QHash<QString, TrackedMod>& listOf(Instance& inst, bool pack) { return pack ? inst.packs : inst.mods; }
+QString folderOf(const Instance& inst, bool pack) { return pack ? inst.packsDir() : inst.modsDir(); }
+QString keptIn(const Instance& inst, bool pack) { return previousDir(inst) + (pack ? "/packs" : ""); }
+
+QString fileOf(const Instance& inst, const TrackedMod& t, bool pack)
+{
+    if (!pack)
+        return inst.jarOf(t);
+    const QString p = inst.packsDir() + "/" + t.file;
+    return !t.file.isEmpty() && QFileInfo::exists(p) ? p : QString();
+}
+
+QString staged(const Instance& inst, const Change& c) { return stagingDir(inst) + (c.pack ? "/packs/" : "/") + c.to.filename; }
 
 bool isCancelled(const std::atomic_bool* c) { return c && *c; }
 
@@ -142,13 +160,70 @@ bool findChanges(const Instance& inst, QList<Change>& out, QString& err, const s
     return true;
 }
 
+bool findPackChanges(const Instance& inst, QList<Change>& out, QString& err, const std::atomic_bool* cancel)
+{
+    const QSet<QString> bad = blocked(inst);
+    for (auto it = inst.packs.begin(); it != inst.packs.end(); ++it) {
+        if (it->versionId.isEmpty() || fileOf(inst, *it, true).isEmpty())
+            continue;
+        if (isCancelled(cancel))
+            return false;
+        Modrinth::VersionFile v;
+        bool none = false;
+        QString e;
+        if (!Modrinth::latestVersion(it.key(), inst.mcVersion, v, e, &none, true)) {
+            if (none)
+                continue;
+            err = e;
+            return false;
+        }
+        if (v.versionId == it->versionId || bad.contains(v.versionId)
+            || (v.filename != it->file && QFileInfo::exists(inst.packsDir() + "/" + v.filename))) // someone else's file
+            continue;
+        out << Change{v, false, false, true};
+    }
+    return true;
+}
+
 } // namespace
+
+bool ModUpdates::renamePackInOptions(const QString& optionsFile, const QString& from, const QString& to)
+{
+    if (from == to)
+        return true;
+    QFile f(optionsFile);
+    if (!f.open(QIODevice::ReadOnly))
+        return !f.exists();
+    QList<QByteArray> lines = f.readAll().split('\n');
+    f.close();
+    bool changed = false;
+    for (QByteArray& line : lines)
+        for (const QByteArray& key : {QByteArray("resourcePacks:"), QByteArray("incompatibleResourcePacks:")}) {
+            if (!line.startsWith(key))
+                continue;
+            QJsonArray l = QJsonDocument::fromJson(line.mid(key.size())).array();
+            bool hit = false;
+            for (int i = 0; i < l.size(); ++i)
+                if (l[i].toString() == "file/" + from) {
+                    l[i] = "file/" + to;
+                    hit = true;
+                }
+            if (hit)
+                line = key + QJsonDocument(l).toJson(QJsonDocument::Compact);
+            changed = changed || hit;
+        }
+    if (!changed)
+        return true;
+    const QByteArray data = lines.join('\n');
+    QSaveFile out(optionsFile);
+    return out.open(QIODevice::WriteOnly) && out.write(data) == data.size() && out.commit();
+}
 
 bool ModUpdates::run(Instance& inst, const LauncherSettings& settings, QString& err, const std::atomic_bool* cancel)
 {
     QDir(stagingDir(inst)).removeRecursively();
     QList<Change> changes;
-    if (!findChanges(inst, changes, err, cancel))
+    if (!findChanges(inst, changes, err, cancel) || !findPackChanges(inst, changes, err, cancel))
         return false;
 
     Instance withLoader = inst; // a new Fabric only gets its profile downloaded here
@@ -163,7 +238,7 @@ bool ModUpdates::run(Instance& inst, const LauncherSettings& settings, QString& 
 
     QList<DownloadTask> tasks;
     for (const Change& c : std::as_const(changes))
-        tasks << DownloadTask{c.to.url, stagingDir(inst) + "/" + c.to.filename, c.to.sha1, c.to.size};
+        tasks << DownloadTask{c.to.url, staged(inst, c), c.to.sha1, c.to.size};
     QDir().mkpath(stagingDir(inst));
     if (!Downloader::run(tasks, {}, err, cancel) || isCancelled(cancel)
         || !Worlds::backUp(inst, settings.worldBackups, true, err, cancel)) {
@@ -173,19 +248,20 @@ bool ModUpdates::run(Instance& inst, const LauncherSettings& settings, QString& 
 
     // Keep what is replaced.
     QDir(previousDir(inst)).removeRecursively();
-    QDir().mkpath(previousDir(inst));
+    QDir().mkpath(keptIn(inst, true));
     QDir().mkpath(inst.modsDir());
+    QDir().mkpath(inst.packsDir());
     QJsonArray list;
     for (const Change& c : std::as_const(changes)) {
-        const TrackedMod old = inst.mods.value(c.to.projectId);
-        const QString jar = inst.jarOf(old);
-        if (!jar.isEmpty() && !QFile::copy(jar, previousDir(inst) + "/" + old.file)) {
+        const TrackedMod old = listOf(inst, c.pack).value(c.to.projectId);
+        const QString jar = fileOf(inst, old, c.pack);
+        if (!jar.isEmpty() && !QFile::copy(jar, keptIn(inst, c.pack) + "/" + old.file)) {
             err = "Could not keep " + jar;
             QDir(stagingDir(inst)).removeRecursively();
             return false;
         }
         QJsonObject o{{"project", c.to.projectId}, {"newFile", c.to.filename}, {"newVersion", c.to.versionId},
-                      {"newNumber", c.to.versionNumber}};
+                      {"newNumber", c.to.versionNumber}, {"pack", c.pack}};
         if (!jar.isEmpty())
             o["old"] = old.toJson();
         list.append(o);
@@ -203,25 +279,27 @@ bool ModUpdates::run(Instance& inst, const LauncherSettings& settings, QString& 
 
     // From here on it either completes or is undone, so it isn't cancelled any more (only renames are left).
     for (const Change& c : std::as_const(changes)) {
-        TrackedMod t = inst.mods.value(c.to.projectId);
-        const QString jar = inst.jarOf(t);
-        const QString target = inst.modsDir() + "/" + c.to.filename + (jar.endsWith(".disabled") ? ".disabled" : "");
+        TrackedMod t = listOf(inst, c.pack).value(c.to.projectId);
+        const QString jar = fileOf(inst, t, c.pack);
+        const QString target = folderOf(inst, c.pack) + "/" + c.to.filename + (jar.endsWith(".disabled") ? ".disabled" : "");
         if (!jar.isEmpty())
             QFile::remove(jar);
         QFile::remove(target); // a stray copy
-        if (!QFile::rename(stagingDir(inst) + "/" + c.to.filename, target)) {
+        if (!QFile::rename(staged(inst, c), target)) {
             QStringList undone;
             QString ignored;
             undo(inst, undone, ignored);
             err = "Could not install " + target;
             return false;
         }
+        if (c.pack)
+            renamePackInOptions(inst.dir + "/options.txt", t.file, c.to.filename);
         t.file = c.to.filename;
         t.versionId = c.to.versionId;
         t.managed = t.managed || c.managed;
         t.automatic = c.automatic;
         t.deps = c.to.requiredIds();
-        inst.mods.insert(c.to.projectId, t);
+        listOf(inst, c.pack).insert(c.to.projectId, t);
     }
     inst.loaderVersion = withLoader.loaderVersion;
     store(inst);
@@ -246,22 +324,25 @@ bool ModUpdates::undo(Instance& inst, QStringList& changed, QString& err)
         const QString project = c["project"].toString(), newFile = c["newFile"].toString();
         const bool hadOld = c.contains("old");
         const TrackedMod old = TrackedMod::fromJson(c["old"].toObject());
-        const TrackedMod now = inst.mods.value(project);
+        const bool pack = c["pack"].toBool();
+        const QString folder = folderOf(inst, pack);
+        QHash<QString, TrackedMod>& tracked = listOf(inst, pack);
+        const TrackedMod now = tracked.value(project);
         // Removed or replaced by the player since: theirs stays. (A half-done update isn't in the list yet.)
         if (!half && now.versionId != c["newVersion"].toString())
             continue;
-        const QString target = inst.modsDir() + "/" + newFile;
+        const QString target = folder + "/" + newFile;
         const bool off = QFileInfo::exists(target + ".disabled")
-                         || (hadOld && QFileInfo::exists(inst.modsDir() + "/" + old.file + ".disabled"));
+                         || (hadOld && QFileInfo::exists(folder + "/" + old.file + ".disabled"));
         if (hadOld) {
-            const QString kept = previousDir(inst) + "/" + old.file;
+            const QString kept = keptIn(inst, pack) + "/" + old.file;
             if (!QFileInfo::exists(kept)) {
                 ok = false;
                 err = "The previous " + old.file + " is missing.";
                 continue;
             }
             // The old file is in place before the new one goes.
-            const QString back = inst.modsDir() + "/" + old.file + (off ? ".disabled" : "");
+            const QString back = folder + "/" + old.file + (off ? ".disabled" : "");
             QFile::remove(back + ".tmp");
             if (!QFile::copy(kept, back + ".tmp")) {
                 ok = false;
@@ -272,11 +353,13 @@ bool ModUpdates::undo(Instance& inst, QStringList& changed, QString& err)
             QFile::remove(target + ".disabled");
             QFile::remove(back);
             QFile::rename(back + ".tmp", back);
-            inst.mods.insert(project, old);
+            tracked.insert(project, old);
+            if (pack)
+                renamePackInOptions(inst.dir + "/options.txt", newFile, old.file);
         } else {
             QFile::remove(target);
             QFile::remove(target + ".disabled");
-            inst.mods.remove(project);
+            tracked.remove(project);
         }
         if (!half) {
             bad.insert(c["newVersion"].toString());

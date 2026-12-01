@@ -24,7 +24,8 @@ You need to own Minecraft: Java Edition to play online.
 * **Mods tab:** search and install mods from Modrinth (with required dependencies), turn them off or remove them. Mods
   that don't change Minecraft's code start right away; the others (most: 38 of 41 popular ones) need a restart, because
   Java can't add methods or fields to classes that are already loaded. **Restart now** does it.
-  Mods that are marked as incompatible are refused, and removing a mod also removes what only it needed.
+  Mods that are marked as incompatible are refused, and removing a mod also removes what only it needed
+  (after asking; to the trash).
 * **Textures tab:** search, install, use and remove resource packs from Modrinth (removed ones go to the trash).
 * **Stats tab:** time in worlds and on servers today, this week and in total, and for every world and server
   (`<instance>/.obsidian/playtime.json`). Single ones or all can be deleted; worlds and servers themselves are not touched.
@@ -89,9 +90,12 @@ You need to own Minecraft: Java Edition to play online.
 * **Fullbright:** toggled with B (changeable in Controls). Only lighting changes; Darkness and Blindness still work. Some
   servers forbid it.
 * **Updates in the background, with a way back.** After the game closes, Fabric, the optimization mods and the player's own
-  mods are updated from Modrinth. New files are downloaded first and swapped in together; starting the game stops a running
+  mods and resource packs are updated from Modrinth. New files are downloaded first and swapped in together; starting the game stops a running
   update. If Minecraft then doesn't reach its menu, the update is undone and those versions are skipped. Settings can undo
   the last one by hand or turn updates off.
+* **Repair game** (Settings > Updates & backups, after a failed start, or `ObsidianClient --repair`): checks every game file,
+  mod and resource pack against its checksum and downloads damaged ones again.
+* **Polish** menus and settings when Minecraft's language is Polish. The native windows (download, crash) are English.
 * **World backups:** before updates and once a day, changed worlds are copied to `<instance>/world-backups` (5 per world;
   instant and nearly free on btrfs). Restored under Settings > Updates & backups; the replaced world becomes a backup itself.
 * The only windows Obsidian Client shows itself are a progress bar while files are downloaded (first start, updates)
@@ -133,6 +137,13 @@ cd mod
 cp build/libs/obsidian-core-*.jar ../resources/obsidian-core.jar
 ```
 
+### Tests
+
+```sh
+mkdir build-tests && cd build-tests && qmake6 ../tests/tests.pro && make && QT_QPA_PLATFORM=offscreen ./tests
+python3 tests/check_translations.py   # every menu text has a Polish translation
+```
+
 ## Microsoft login setup (one time)
 
 Microsoft login needs an Azure app ID that Microsoft has approved for the Minecraft API
@@ -150,6 +161,7 @@ servers.
 | Command | |
 |---|---|
 | `ObsidianClient` | start Minecraft 26.3 |
+| `ObsidianClient --repair` | check all files, download damaged ones again, start |
 | `ObsidianClient --install` | app menu + desktop shortcut |
 | `ObsidianClient --set-client-id <id>` | Azure app ID for Microsoft login |
 | `ObsidianClient --account list\|select\|add-offline\|remove\|session\|microsoft\|client-id\|set-client-id` | used by the in-game account switcher (JSON output; only `session` prints a token, to the game that asks) |
@@ -164,7 +176,7 @@ servers.
 |---|---|
 | Game files (versions, libraries, assets, Java) | `~/.local/share/ObsidianClient/minecraft` |
 | The game folder (worlds, mods, options, logs) | `~/.local/share/ObsidianClient/instances/obsidian` |
-| Accounts (mode 600) | `~/.local/share/ObsidianClient/accounts.json` |
+| Accounts (mode 600; `.bak` is a second copy, unreadable ones are kept as `.damaged-…`) | `~/.local/share/ObsidianClient/accounts.json` |
 | Settings (memory, Java path, client ID) | `~/.config/ObsidianClient/settings.conf` |
 
 ## Source layout

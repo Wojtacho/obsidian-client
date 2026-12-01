@@ -59,11 +59,7 @@ bool toTrash(const QString& dir, const QString& name, QString& err)
         err = name + " no longer exists.";
         return false;
     }
-    if (!QFile::moveToTrash(path)) {
-        err = "Could not move " + name + " to the trash.";
-        return false;
-    }
-    return true;
+    return moveToTrash(path, err);
 }
 
 } // namespace
@@ -71,6 +67,9 @@ bool toTrash(const QString& dir, const QString& name, QString& err)
 int ClientCli::textures(const QStringList& args)
 {
     const QString cmd = args.value(0);
+    InstanceLock lock;
+    if ((cmd == "install" || cmd == "remove") && !lock.take())
+        return error("Another install is still running. Try again in a moment.");
     Instance inst = Game::obsidianInstance();
     const QString dir = inst.packsDir();
     const auto present = [&](const TrackedMod& t) { return !t.file.isEmpty() && QFileInfo::exists(dir + "/" + t.file); };
@@ -143,7 +142,8 @@ int ClientCli::settings(const QStringList& args)
                   {"autoUpdate", s.autoUpdate},
                   {"worldBackups", s.worldBackups},
                   {"updateError", readJsonFile(inst.dir + "/.obsidian/update-status.json")["error"].toString()},
-                  {"update", ModUpdates::info(inst)}});
+                  {"update", ModUpdates::info(inst)},
+                  {"repair", readJsonFile(inst.dir + "/.obsidian/repair-status.json")}});
         return 0;
     }
     if (cmd == "set") {
@@ -170,6 +170,10 @@ int ClientCli::settings(const QStringList& args)
         if (ModUpdates::info(inst).isEmpty())
             return error("There is no update to undo.");
         QFile f(ModUpdates::undoRequestFile(inst));
+        return f.open(QIODevice::WriteOnly) ? done() : error("Could not write " + f.fileName());
+    }
+    if (cmd == "repair") { // the files are in use now: at the next start
+        QFile f(Game::repairRequestFile(inst));
         return f.open(QIODevice::WriteOnly) ? done() : error("Could not write " + f.fileName());
     }
     if (cmd == "keep-update") {

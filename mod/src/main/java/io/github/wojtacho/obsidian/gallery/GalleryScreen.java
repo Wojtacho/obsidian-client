@@ -1,5 +1,6 @@
 package io.github.wojtacho.obsidian.gallery;
 
+import io.github.wojtacho.obsidian.ui.Tr;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.textures.FilterMode;
@@ -73,7 +74,7 @@ public class GalleryScreen extends Screen {
 	private int statusColor = Theme.MUTED;
 
 	public GalleryScreen(Screen parent) {
-		super(Component.literal("Screenshots"));
+		super(Component.literal(Tr.s("Screenshots")));
 		this.parent = parent;
 	}
 
@@ -158,8 +159,8 @@ public class GalleryScreen extends Screen {
 			initLarge();
 			return;
 		}
-		addRenderableWidget(Spot.button(14, 8, 54, 18, "Back", "arrow-left", false, Ui.SMALL, this::onClose));
-		addRenderableWidget(Spot.button(width - 14 - 64, 8, 64, 18, "Folder", "folder-open", false, Ui.SMALL, () -> {
+		addRenderableWidget(Spot.button(14, 8, 54, 18, Tr.s("Back"), "arrow-left", false, Ui.SMALL, this::onClose));
+		addRenderableWidget(Spot.button(width - 14 - 64, 8, 64, 18, Tr.s("Folder"), "folder-open", false, Ui.SMALL, () -> {
 			dir().toFile().mkdirs();
 			com.mojang.blaze3d.Blaze3D.openPath(dir());
 		}));
@@ -176,16 +177,16 @@ public class GalleryScreen extends Screen {
 	private void initLarge() {
 		Shot shot = shots.get(viewing);
 		int y = height - 26, x = 14;
-		addRenderableWidget(Spot.button(x, y, 54, 18, "Back", "arrow-left", false, Ui.SMALL, () -> view(-1)));
+		addRenderableWidget(Spot.button(x, y, 54, 18, Tr.s("Back"), "arrow-left", false, Ui.SMALL, () -> view(-1)));
 		x = width - 14;
 		x -= 60;
-		addRenderableWidget(Spot.button(x, y, 60, 18, "Delete", "trash-2", false, Ui.SMALL, () -> delete(shot))).enabled(AppBridge.available());
+		addRenderableWidget(Spot.button(x, y, 60, 18, Tr.s("Delete"), "trash-2", false, Ui.SMALL, () -> delete(shot))).enabled(AppBridge.available());
 		x -= 56;
-		addRenderableWidget(Spot.button(x, y, 52, 18, "Open", "image", false, Ui.SMALL, () -> com.mojang.blaze3d.Blaze3D.openPath(shot.file)));
+		addRenderableWidget(Spot.button(x, y, 52, 18, Tr.s("Open"), "image", false, Ui.SMALL, () -> com.mojang.blaze3d.Blaze3D.openPath(shot.file)));
 		x -= 56;
-		addRenderableWidget(Spot.button(x, y, 52, 18, "Copy", "copy", true, Ui.SMALL, () -> copy(shot)));
-		addRenderableWidget(Spot.icon(4, height / 2 - 24, 20, "chevron-left", "Newer", () -> view(viewing - 1))).enabled(viewing > 0);
-		addRenderableWidget(Spot.icon(width - 24, height / 2 - 24, 20, "chevron-right", "Older", () -> view(viewing + 1))).enabled(viewing < shots.size() - 1);
+		addRenderableWidget(Spot.button(x, y, 52, 18, Tr.s("Copy"), "copy", true, Ui.SMALL, () -> copy(shot)));
+		addRenderableWidget(Spot.icon(4, height / 2 - 24, 20, "chevron-left", Tr.s("Newer"), () -> view(viewing - 1))).enabled(viewing > 0);
+		addRenderableWidget(Spot.icon(width - 24, height / 2 - 24, 20, "chevron-right", Tr.s("Older"), () -> view(viewing + 1))).enabled(viewing < shots.size() - 1);
 	}
 
 	private void view(int i) {
@@ -254,7 +255,7 @@ public class GalleryScreen extends Screen {
 				try {
 					Process p = new ProcessBuilder(cmd).redirectInput(shot.file.toFile())
 							.redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start();
-					message = p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS) && p.exitValue() == 0 ? "" : "Could not copy the image.";
+					message = p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS) && p.exitValue() == 0 ? "" : Tr.s("Could not copy the image.");
 				} catch (IOException e) {
 					continue; // not installed
 				} catch (InterruptedException e) {
@@ -262,9 +263,9 @@ public class GalleryScreen extends Screen {
 				}
 				break;
 			}
-			String m = message == null ? "Copying images needs wl-copy or xclip." : message;
+			String m = message == null ? Tr.s("Copying images needs wl-copy or xclip.") : message;
 			minecraft.execute(() -> {
-				status = m.isEmpty() ? "Copied" : m;
+				status = m.isEmpty() ? Tr.s("Copied") : m;
 				statusColor = m.isEmpty() ? Theme.SUCCESS : Theme.ERROR;
 			});
 		});
@@ -285,7 +286,7 @@ public class GalleryScreen extends Screen {
 					rebuildWidgets();
 				}
 			}));
-		}, Component.literal("Delete this screenshot?"), Component.literal(shot.name() + " is moved to the trash.")));
+		}, Component.literal(Tr.s("Delete this screenshot?")), Component.literal(Tr.s("%s is moved to the trash.", shot.name()))));
 	}
 
 	@Override
@@ -338,9 +339,9 @@ public class GalleryScreen extends Screen {
 	}
 
 	private void drawGrid(GuiGraphicsExtractor g) {
-		Ui.centered(g, "Screenshots", width / 2, 17, Ui.BIG, true, 0xFFFFFFFF);
+		Ui.centered(g, Tr.s("Screenshots"), width / 2, 17, Ui.BIG, true, 0xFFFFFFFF);
 		if (shots.isEmpty()) {
-			Ui.centered(g, "No screenshots yet. F2 takes one.", width / 2, height / 2, Ui.NORMAL, false, Theme.MUTED);
+			Ui.centered(g, Tr.s("No screenshots yet. F2 takes one."), width / 2, height / 2, Ui.NORMAL, false, Theme.MUTED);
 			return;
 		}
 		int scale = Math.max(1, (int) Math.round(minecraft.getWindow().getGuiScale()));
@@ -353,13 +354,13 @@ public class GalleryScreen extends Screen {
 					load(s.file, cw * scale, th * scale, false);
 				}
 			} else if (thumbs.get(s.file) == null) {
-				Ui.centered(g, "Not readable", cx + cw / 2, cy + th / 2, Ui.SMALL, false, Theme.DIM);
+				Ui.centered(g, Tr.s("Not readable"), cx + cw / 2, cy + th / 2, Ui.SMALL, false, Theme.DIM);
 			} else {
 				draw(g, thumbs.get(s.file), cx, cy, cw, th);
 			}
 			Ui.text(g, Ui.fit(date(s), cw, Ui.SMALL, false), cx, cy + th + 6, Ui.SMALL, false, Theme.MUTED);
 		}
-		Ui.centered(g, shots.size() + (shots.size() == 1 ? " screenshot" : " screenshots"), width / 2, height - 9, Ui.SMALL, false, Theme.DIM);
+		Ui.centered(g, Tr.n(shots.size(), "%s screenshot", "%s screenshots"), width / 2, height - 9, Ui.SMALL, false, Theme.DIM);
 		if (!status.isEmpty()) {
 			Ui.text(g, status, 14, height - 9, Ui.SMALL, false, statusColor);
 		}
@@ -379,7 +380,7 @@ public class GalleryScreen extends Screen {
 		} else if (thumbs.get(s.file) != null) {
 			draw(g, thumbs.get(s.file), x, y, w, h); // until it has loaded
 		}
-		String text = status.isEmpty() ? date(s) + "  ·  " + s.name() + "  ·  " + (viewing + 1) + " of " + shots.size() : status;
+		String text = status.isEmpty() ? date(s) + "  ·  " + s.name() + "  ·  " + (viewing + 1) + Tr.s(" of ") + shots.size() : status;
 		int room = width - 14 - 172 - 8 - 76;
 		Ui.centered(g, Ui.fit(text, room, Ui.SMALL, false), 76 + room / 2, height - 17, Ui.SMALL, false, status.isEmpty() ? Theme.MUTED : statusColor);
 	}

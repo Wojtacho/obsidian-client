@@ -24,6 +24,7 @@ public class ObsidianCoreClientTest implements FabricClientGameTest {
 	public void runTest(ClientGameTestContext context) {
 		testAccountMenu(context);
 		testTools(context);
+		testRobustness(context);
 		context.setScreen(() -> null);
 		try (TestSingleplayerContext world = context.worldBuilder().create()) {
 			world.getServer().runCommand("setblock 0 -60 5 oak_sign[rotation=0]{front_text:{messages:[\"FRONT\",\"\",\"\",\"\"]},back_text:{messages:[\"BACK\",\"\",\"\",\"\"]}}");
@@ -77,6 +78,77 @@ public class ObsidianCoreClientTest implements FabricClientGameTest {
 			testInWorld(context);
 		}
 		testStats(context);
+		testPolish(context);
+	}
+
+	/** A damaged settings file is kept, and an app that does not answer is given up on. */
+	private static void testRobustness(ClientGameTestContext context) {
+		context.runOnClient(mc -> {
+			try {
+				var file = java.nio.file.Path.of(System.getProperty("obsidian.config"));
+				String good = java.nio.file.Files.readString(file);
+				java.nio.file.Files.writeString(file, "{ \"zoom\": 7.0, oops");
+				Method load = io.github.wojtacho.obsidian.ObsidianConfig.class.getDeclaredMethod("load");
+				load.setAccessible(true);
+				var c = (io.github.wojtacho.obsidian.ObsidianConfig) load.invoke(null);
+				check(c.zoom == 4, "a damaged file gives the defaults");
+				var kept = file.resolveSibling(file.getFileName().toString().replace(".json", "") + "-unreadable.json");
+				check(java.nio.file.Files.readString(kept).contains("oops"), "and is kept aside");
+				java.nio.file.Files.writeString(file, good);
+
+				var ok = io.github.wojtacho.obsidian.account.AppBridge.answer(new ProcessBuilder("sh", "-c", "echo '{\"ok\":true}'; echo warning >&2").start(), 10);
+				check(ok.get("ok").getAsBoolean(), "warnings don't disturb the answer");
+				long t = System.nanoTime();
+				try {
+					io.github.wojtacho.obsidian.account.AppBridge.answer(new ProcessBuilder("sleep", "30").start(), 1);
+					check(false, "a silent app is given up on");
+				} catch (java.io.IOException e) {
+					check(System.nanoTime() - t < 5_000_000_000L, "a silent app is given up on: " + e.getMessage());
+				}
+			} catch (Exception e) {
+				throw new AssertionError(e);
+			}
+		});
+	}
+
+	private static void language(ClientGameTestContext context, String code) {
+		context.runOnClient(mc -> {
+			mc.getLanguageManager().setSelected(code);
+			mc.options.languageCode = code;
+			mc.reloadResourcePacks();
+		});
+		context.waitTicks(5);
+		context.waitFor(mc -> mc.gui.overlay() == null, 1200);
+	}
+
+	private static void testPolish(ClientGameTestContext context) {
+		language(context, "pl_pl");
+		context.runOnClient(mc -> {
+			check(io.github.wojtacho.obsidian.ui.Tr.s("Search").equals("Szukaj"), "the menus are in Polish");
+			String n = io.github.wojtacho.obsidian.ui.Tr.n(1, "%s session", "%s sessions") + io.github.wojtacho.obsidian.ui.Tr.n(3, "%s session", "%s sessions")
+					+ io.github.wojtacho.obsidian.ui.Tr.n(12, "%s session", "%s sessions") + io.github.wojtacho.obsidian.ui.Tr.n(22, "%s session", "%s sessions");
+			check(n.equals("1 sesja3 sesje12 sesji22 sesje"), "with the right plurals: " + n);
+		});
+		context.getInput().resizeWindow(1280, 720);
+		for (var tab : io.github.wojtacho.obsidian.menu.MainMenu.Tab.values()) {
+			context.runOnClient(mc -> io.github.wojtacho.obsidian.menu.MainMenu.show(tab));
+			context.setScreen(net.minecraft.client.gui.screens.TitleScreen::new);
+			context.waitTicks(30);
+			context.takeScreenshot("obsidian-pl-" + tab.name().toLowerCase(java.util.Locale.ROOT));
+		}
+		context.setScreen(() -> new io.github.wojtacho.obsidian.settings.SettingsScreen(new net.minecraft.client.gui.screens.TitleScreen()));
+		context.waitTicks(20);
+		for (String page : new String[] {"Wygląd", "Wydajność", "Aktualizacje i kopie"}) {
+			context.clickScreenButton(page);
+			context.waitTicks(10);
+			context.takeScreenshot("obsidian-pl-settings-" + page.charAt(1));
+		}
+		context.setScreen(() -> new io.github.wojtacho.obsidian.account.AccountScreen(new net.minecraft.client.gui.screens.TitleScreen()));
+		context.waitTicks(30);
+		context.takeScreenshot("obsidian-pl-accounts");
+		language(context, "en_us");
+		context.setScreen(net.minecraft.client.gui.screens.TitleScreen::new);
+		context.waitTicks(5);
 	}
 
 	/** Average brightness of the ground, without the HUD and the hand. */

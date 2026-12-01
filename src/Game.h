@@ -17,7 +17,11 @@
 // which calls `ObsidianClient --account ...` (see Accounts.h).
 namespace Game {
 
-int run();
+// repair: check every game file first (also asked for by the settings screen, see repairRequestFile).
+int run(bool repair = false);
+
+// When this file exists, the next start checks every file and downloads damaged ones again.
+QString repairRequestFile(const Instance& inst);
 
 // The instance this app plays (always the managed Obsidian 26.3 instance).
 Instance obsidianInstance();
@@ -27,6 +31,12 @@ bool ensureObsidianCore(Instance& inst, QString& err);
 
 // Adds "Obsidian Client" to the app menu and the desktop.
 bool installShortcut(QString& err, QString* desktopPath = nullptr);
+
+// Arguments in the format of a java @file.
+QByteArray javaArgFile(const QStringList& args);
+
+// Deletes reports older than 30 days, but always keeps the newest 10.
+void removeOldReports(const QString& dir, const QString& pattern);
 
 QPixmap logo(int px);
 }

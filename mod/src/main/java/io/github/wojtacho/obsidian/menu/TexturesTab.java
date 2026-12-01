@@ -1,5 +1,6 @@
 package io.github.wojtacho.obsidian.menu;
 
+import io.github.wojtacho.obsidian.ui.Tr;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import io.github.wojtacho.obsidian.account.AppBridge;
@@ -106,7 +107,7 @@ final class TexturesTab {
 		int half = 70;
 		for (int i = 0; i < 2; i++) {
 			boolean b = i == 0;
-			add.accept(new Spot(x + 10 + i * half, y + 8, half, 16, b ? "Browse" : "Installed", () -> {
+			add.accept(new Spot(x + 10 + i * half, y + 8, half, 16, b ? Tr.s("Browse") : Tr.s("Installed"), () -> {
 				browse = b;
 				scroll = 0;
 				status = "";
@@ -120,23 +121,23 @@ final class TexturesTab {
 				Ui.centered(g, s.getMessage().getString(), s.getX() + half / 2, s.getY() + 8, Ui.SMALL, false, on ? 0xFFFFFFFF : hot ? Theme.TEXT : 0xFF8D86A0);
 			}));
 		}
-		add.accept(Spot.button(x + w - 10 - 60, y + 8, 60, 16, "Folder", "folder-open", false, Ui.SMALL, () -> {
+		add.accept(Spot.button(x + w - 10 - 60, y + 8, 60, 16, Tr.s("Folder"), "folder-open", false, Ui.SMALL, () -> {
 			mc.getResourcePackDirectory().toFile().mkdirs();
 			com.mojang.blaze3d.Blaze3D.openPath(mc.getResourcePackDirectory());
 			listed = false;
-		}).tip("Open the resource packs folder"));
-		add.accept(Spot.button(x + w - 10 - 60 - 60, y + 8, 56, 16, "Order", "arrow-up-down", false, Ui.SMALL, () -> {
+		}).tip(Tr.s("Open the resource packs folder")));
+		add.accept(Spot.button(x + w - 10 - 60 - 60, y + 8, 56, 16, Tr.s("Order"), "arrow-up-down", false, Ui.SMALL, () -> {
 			listed = false;
 			mc.gui.setScreen(new PackSelectionScreen(repo(), r -> {
 				mc.options.updateResourcePacks(r);
 				mc.gui.setScreen(screen);
 			}, mc.getResourcePackDirectory(), Component.translatable("resourcePack.title")));
-		}).tip("Minecraft's own screen, to change which pack is on top"));
+		}).tip(Tr.s("Minecraft's own screen, to change which pack is on top")));
 		if (browse) {
-			box = new EditBox(mc.font, x + 17, y + 35, w - 34 - 64, 10, Component.literal("Search textures"));
+			box = new EditBox(mc.font, x + 17, y + 35, w - 34 - 64, 10, Component.literal(Tr.s("Search textures")));
 			box.setBordered(false);
 			box.setMaxLength(60);
-			box.setHint(Component.literal("Search resource packs on Modrinth"));
+			box.setHint(Component.literal(Tr.s("Search resource packs on Modrinth")));
 			box.setValue(query);
 			box.setResponder(s -> {
 				query = s;
@@ -146,7 +147,7 @@ final class TexturesTab {
 			if (typing) {
 				box.setFocused(true);
 			}
-			add.accept(Spot.button(x + w - 10 - 60, y + 30, 60, 18, "Search", "search", true, Ui.SMALL, () -> search(true)));
+			add.accept(Spot.button(x + w - 10 - 60, y + 30, 60, 18, Tr.s("Search"), "search", true, Ui.SMALL, () -> search(true)));
 		}
 		scroll = Math.max(0, Math.min(scroll, count() - rows()));
 		for (int i = 0; i < Math.min(rows(), count() - scroll); i++) {
@@ -162,7 +163,7 @@ final class TexturesTab {
 			if (AppBridge.available()) {
 				search(true);
 			} else {
-				status("The Textures tab needs the game to be started by Obsidian Client.", Theme.ERROR);
+				status(Tr.s("The Textures tab needs the game to be started by Obsidian Client."), Theme.ERROR);
 			}
 		}
 	}
@@ -176,7 +177,7 @@ final class TexturesTab {
 			return;
 		}
 		boolean busy = working.contains(f.id);
-		add.accept(Spot.button(bx, by, 60, 17, busy ? "Installing…" : "Install", busy ? null : "download", !busy, Ui.SMALL, () -> install(f))
+		add.accept(Spot.button(bx, by, 60, 17, busy ? Tr.s("Installing…") : Tr.s("Install"), busy ? null : "download", !busy, Ui.SMALL, () -> install(f))
 				.enabled(!busy && AppBridge.available()));
 	}
 
@@ -184,20 +185,20 @@ final class TexturesTab {
 		int bx = x + w - 10 - 66, by = ry + 8;
 		use(p, bx - 20, by, 60);
 		String name = p.getTitle().getString();
-		add.accept(Spot.icon(bx + 46, by + 1, 15, "trash-2", "Remove " + name, () -> mc.gui.setScreen(new ConfirmScreen(yes -> {
+		add.accept(Spot.icon(bx + 46, by + 1, 15, "trash-2", Tr.s("Remove %s", name), () -> mc.gui.setScreen(new ConfirmScreen(yes -> {
 			mc.gui.setScreen(screen);
 			if (yes) {
 				remove(p);
 			}
-		}, Component.literal("Remove " + name + "?"), Component.literal("It is moved to the trash.")))).enabled(AppBridge.available()));
+		}, Component.literal(Tr.s("Remove %s?", name)), Component.literal(Tr.s("It is moved to the trash."))))).enabled(AppBridge.available()));
 	}
 
 	private void use(Pack p, int bx, int by, int bw) {
 		boolean on = used(p.getId());
-		add.accept(Spot.button(bx, by, bw, 17, on ? "Stop using" : "Use", null, !on, Ui.SMALL, () -> {
+		add.accept(Spot.button(bx, by, bw, 17, on ? Tr.s("Stop using") : Tr.s("Use"), null, !on, Ui.SMALL, () -> {
 			boolean changed = on ? repo().removePack(p.getId()) : repo().addPack(p.getId());
 			if (changed) {
-				status((on ? "No longer using " : "Using ") + p.getTitle().getString(), Theme.MUTED);
+				status(Tr.s(on ? "No longer using %s" : "Using %s", p.getTitle().getString()), Theme.MUTED);
 				mc.options.updateResourcePacks(repo()); // saves and reloads
 			}
 			rebuild.run();
@@ -251,7 +252,7 @@ final class TexturesTab {
 
 	private void install(Found f) {
 		working.add(f.id);
-		status("Installing " + f.title + "…", Theme.MUTED);
+		status(Tr.s("Installing %s…", f.title), Theme.MUTED);
 		rebuild.run();
 		AppBridge.app("--textures", "install", f.id).thenAccept(o -> later(() -> {
 			working.remove(f.id);
@@ -263,9 +264,9 @@ final class TexturesTab {
 			files.put(f.id, str(o, "file"));
 			repo().reload();
 			if (repo().getPack(FILE + str(o, "file")) == null) {
-				status(f.title + " was downloaded, but Minecraft can't read it.", Theme.ERROR);
+				status(Tr.s("%s was downloaded, but Minecraft can't read it.", f.title), Theme.ERROR);
 			} else {
-				status(f.title + " is installed. Click Use to see it.", Theme.SUCCESS);
+				status(Tr.s("%s is installed. Click Use to see it.", f.title), Theme.SUCCESS);
 			}
 		}));
 	}
@@ -277,7 +278,7 @@ final class TexturesTab {
 		}
 		AppBridge.app("--textures", "remove", p.getId().substring(FILE.length())).thenAccept(o -> later(() -> {
 			String error = AppBridge.error(o);
-			status(error.isEmpty() ? name + " is in the trash." : error, error.isEmpty() ? Theme.MUTED : Theme.ERROR);
+			status(error.isEmpty() ? Tr.s("%s is in the trash.", name) : error, error.isEmpty() ? Theme.MUTED : Theme.ERROR);
 			files.values().remove(p.getId().substring(FILE.length()));
 			repo().reload();
 		}));
@@ -323,19 +324,19 @@ final class TexturesTab {
 			Ui.round(g, x + 8, ry, w - 16, ROW - 4, 5, 0x14FFFFFF);
 			if (browse) {
 				Found f = results.get(scroll + i);
-				draw(g, ry, ProjectIcons.get(f.icon), f.title, "by " + f.author + " · " + downloads(f.downloads) + " downloads", f.text, Theme.DIM);
+				draw(g, ry, ProjectIcons.get(f.icon), f.title, Tr.s("by %s · %s downloads", f.author, downloads(f.downloads)), f.text, Theme.DIM);
 			} else {
 				Pack p = packs.get(scroll + i);
 				boolean fits = p.getCompatibility().isCompatible();
-				draw(g, ry, null, p.getTitle().getString(), fits ? used(p.getId()) ? "In use" : "" : "Made for another version",
+				draw(g, ry, null, p.getTitle().getString(), fits ? used(p.getId()) ? Tr.s("In use") : "" : Tr.s("Made for another version"),
 						p.getDescription().getString(), fits ? Theme.ACCENT_TEXT : 0xFFFFD08A);
 			}
 		}
 		int cy = y + h - 11;
 		if (n == 0) {
-			Ui.centered(g, browse ? loading ? "Loading…" : "No resource packs found" : "No resource packs installed", x + w / 2, listTop() + 30, Ui.NORMAL, false, Theme.MUTED);
+			Ui.centered(g, browse ? loading ? Tr.s("Loading…") : Tr.s("No resource packs found") : Tr.s("No resource packs installed"), x + w / 2, listTop() + 30, Ui.NORMAL, false, Theme.MUTED);
 		}
-		String range = n == 0 ? "" : (scroll + 1) + "–" + Math.min(n, scroll + rows()) + " of " + (browse ? String.format(Locale.ROOT, "%,d", total) : n);
+		String range = n == 0 ? "" : (scroll + 1) + "–" + Math.min(n, scroll + rows()) + Tr.s(" of ") + (browse ? String.format(Locale.ROOT, "%,d", total) : n);
 		Ui.right(g, range, x + w - 12, cy, Ui.SMALL, false, Theme.DIM);
 		Ui.text(g, Ui.fit(status, w - 30 - Ui.width(range, Ui.SMALL, false), Ui.SMALL, false), x + 12, cy, Ui.SMALL, false, statusColor);
 	}

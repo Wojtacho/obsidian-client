@@ -20,10 +20,20 @@ final class GpuClock {
 	private static volatile int samples;
 	private static volatile int max;
 	private static boolean started;
+	private static volatile boolean wanted;
 
 	private GpuClock() {}
 
-	static synchronized void start() {
+	/** The clock is only asked for while something uses it. */
+	static void want(boolean on) {
+		if (on && !wanted) {
+			average(); // what was measured before is too old
+			start();
+		}
+		wanted = on;
+	}
+
+	private static synchronized void start() {
 		if (started) {
 			return;
 		}
@@ -72,10 +82,10 @@ final class GpuClock {
 				max = out.get(I, 0);
 			}
 			while (true) {
-				if ((int) clock.invokeExact(card, SM, out) == 0) {
+				if (wanted && (int) clock.invokeExact(card, SM, out) == 0) {
 					add(out.get(I, 0));
 				}
-				Thread.sleep(100);
+				Thread.sleep(wanted ? 100 : 500);
 			}
 		} catch (InterruptedException ignored) {
 			// exiting

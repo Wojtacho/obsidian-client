@@ -5,6 +5,7 @@ import io.github.wojtacho.obsidian.account.AccountScreen;
 import io.github.wojtacho.obsidian.account.AppBridge;
 import io.github.wojtacho.obsidian.menu.MainMenu;
 import io.github.wojtacho.obsidian.ui.ObsidianButton;
+import io.github.wojtacho.obsidian.ui.Tr;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractButton;
@@ -51,8 +52,8 @@ public abstract class TitleScreenMixin extends Screen {
 		if (!obsidian$custom()) {
 			if (AppBridge.available()) { // just the account button, top left
 				String name = minecraft.getUser().getName();
-				addRenderableWidget(new ObsidianButton(6, 6, Math.max(90, font.width("Account: " + name) + 20), 20,
-						Component.literal("Account: " + name), ObsidianButton.Style.NORMAL,
+				addRenderableWidget(new ObsidianButton(6, 6, Math.max(90, font.width(Tr.s("Account: %s", name)) + 20), 20,
+						Component.literal(Tr.s("Account: %s", name)), ObsidianButton.Style.NORMAL,
 						() -> minecraft.gui.setScreen(new AccountScreen(this))));
 			}
 			return;

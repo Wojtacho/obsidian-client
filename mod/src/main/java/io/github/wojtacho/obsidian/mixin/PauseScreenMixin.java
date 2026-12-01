@@ -1,5 +1,6 @@
 package io.github.wojtacho.obsidian.mixin;
 
+import io.github.wojtacho.obsidian.ui.Tr;
 import io.github.wojtacho.obsidian.ObsidianConfig;
 import io.github.wojtacho.obsidian.gallery.GalleryScreen;
 import io.github.wojtacho.obsidian.settings.SettingsScreen;
@@ -70,9 +71,9 @@ public abstract class PauseScreenMixin extends Screen {
 	private void obsidian$buttons(CallbackInfo ci) {
 		if (ObsidianConfig.get().customPauseMenu && ((PauseScreen) (Object) this).showsPauseMenu()) {
 			obsidian$arrange();
-			addRenderableWidget(Spot.button(6, 6, 96, 18, "Obsidian settings", "sliders-horizontal", false, Ui.SMALL,
+			addRenderableWidget(Spot.button(6, 6, 96, 18, Tr.s("Obsidian settings"), "sliders-horizontal", false, Ui.SMALL,
 					() -> minecraft.gui.setScreen(new SettingsScreen(this))));
-			addRenderableWidget(Spot.button(106, 6, 78, 18, "Screenshots", "image", false, Ui.SMALL,
+			addRenderableWidget(Spot.button(106, 6, 78, 18, Tr.s("Screenshots"), "image", false, Ui.SMALL,
 					() -> minecraft.gui.setScreen(new GalleryScreen(this))));
 		}
 	}

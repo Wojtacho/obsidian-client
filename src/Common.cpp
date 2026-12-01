@@ -59,3 +59,11 @@ bool writeJsonFile(const QString& path, const QJsonObject& obj)
     f.write(QJsonDocument(obj).toJson(QJsonDocument::Indented));
     return f.commit();
 }
+
+bool moveToTrash(const QString& path, QString& err)
+{
+    if (QFile::moveToTrash(path))
+        return true;
+    err = "Could not move " + QFileInfo(path).fileName() + " to the trash.";
+    return false;
+}

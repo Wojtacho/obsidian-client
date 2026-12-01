@@ -59,5 +59,5 @@ int main(int argc, char* argv[])
         return 0;
     }
     // Anything else (including the old `--play obsidian` shortcut): start the game.
-    return Game::run();
+    return Game::run(args.value(0) == "--repair");
 }

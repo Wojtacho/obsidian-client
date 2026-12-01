@@ -1,5 +1,6 @@
 package io.github.wojtacho.obsidian.settings;
 
+import io.github.wojtacho.obsidian.ui.Tr;
 import io.github.wojtacho.obsidian.ObsidianCore;
 import io.github.wojtacho.obsidian.account.AppBridge;
 import io.github.wojtacho.obsidian.menu.MainMenu;
@@ -45,7 +46,7 @@ public class BackupsScreen extends Screen {
 	private int statusColor = Theme.MUTED;
 
 	public BackupsScreen(Screen parent) {
-		super(Component.literal("World backups"));
+		super(Component.literal(Tr.s("World backups")));
 		this.parent = parent;
 	}
 
@@ -105,12 +106,12 @@ public class BackupsScreen extends Screen {
 		for (int i = 0; i < Math.min(rows(), backups.size() - scroll); i++) {
 			Backup b = backups.get(scroll + i);
 			int y = 42 + i * ROW, right = x() + w() - 14;
-			addRenderableWidget(Spot.icon(right - 16, y + 3, 15, "trash-2", "Delete this backup", () -> delete(b))).enabled(!busy && AppBridge.available());
-			addRenderableWidget(Spot.button(right - 82, y + 3, 62, 15, "Restore", "archive-restore", false, Ui.SMALL, () -> restore(b))).enabled(!busy && outside);
+			addRenderableWidget(Spot.icon(right - 16, y + 3, 15, "trash-2", Tr.s("Delete this backup"), () -> delete(b))).enabled(!busy && AppBridge.available());
+			addRenderableWidget(Spot.button(right - 82, y + 3, 62, 15, Tr.s("Restore"), "archive-restore", false, Ui.SMALL, () -> restore(b))).enabled(!busy && outside);
 		}
-		addRenderableWidget(Spot.button(width / 2 - 50, height - 25, 100, 17, "Done", "check", true, Ui.SMALL, this::onClose));
+		addRenderableWidget(Spot.button(width / 2 - 50, height - 25, 100, 17, Tr.s("Done"), "check", true, Ui.SMALL, this::onClose));
 		if (!outside && status.isEmpty()) {
-			say("Leave the world to restore a backup.", Theme.MUTED);
+			say(Tr.s("Leave the world to restore a backup."), Theme.MUTED);
 		}
 	}
 
@@ -121,7 +122,7 @@ public class BackupsScreen extends Screen {
 				return;
 			}
 			busy = true;
-			say("Restoring " + b.world + "…", Theme.MUTED);
+			say(Tr.s("Restoring %s…", b.world), Theme.MUTED);
 			rebuildWidgets();
 			CompletableFuture.runAsync(() -> {
 				try {
@@ -133,9 +134,9 @@ public class BackupsScreen extends Screen {
 				busy = false;
 				if (e != null) {
 					ObsidianCore.LOG.warn("Could not restore {}", b.dir, e);
-					say("Could not restore " + b.world + ": " + (e.getCause() != null ? e.getCause().getMessage() : e.getMessage()), Theme.ERROR);
+					say(Tr.s("Could not restore %s: %s", b.world, e.getCause() != null ? e.getCause().getMessage() : e.getMessage()), Theme.ERROR);
 				} else {
-					say(b.world + " is as it was on " + date(b) + ". What it was before is a backup now.", Theme.SUCCESS);
+					say(Tr.s("%s is as it was on %s. What it was before is a backup now.", b.world, date(b)), Theme.SUCCESS);
 				}
 				MainMenu.opened(); // read the worlds again
 				list();
@@ -143,8 +144,8 @@ public class BackupsScreen extends Screen {
 					rebuildWidgets();
 				}
 			}));
-		}, Component.literal("Restore " + b.world + "?"),
-				Component.literal("It goes back to " + date(b) + ". The world as it is now is kept as a backup.")));
+		}, Component.literal(Tr.s("Restore %s?", b.world)),
+				Component.literal(Tr.s("It goes back to %s. The world as it is now is kept as a backup.", date(b)))));
 	}
 
 	/** Copies the backup next to the world, then swaps the two. Until the very last steps nothing is changed. */
@@ -212,14 +213,14 @@ public class BackupsScreen extends Screen {
 			if (yes) {
 				AppBridge.app("--trash", "backup", b.world, b.dir.getFileName().toString()).thenAccept(o -> minecraft.execute(() -> {
 					String error = AppBridge.error(o);
-					say(error.isEmpty() ? "The backup is in the trash." : error, error.isEmpty() ? Theme.MUTED : Theme.ERROR);
+					say(error.isEmpty() ? Tr.s("The backup is in the trash.") : error, error.isEmpty() ? Theme.MUTED : Theme.ERROR);
 					list();
 					if (minecraft.gui.screen() == this) {
 						rebuildWidgets();
 					}
 				}));
 			}
-		}, Component.literal("Delete this backup of " + b.world + "?"), Component.literal(date(b) + ". It is moved to the trash; the world is not touched.")));
+		}, Component.literal(Tr.s("Delete this backup of %s?", b.world)), Component.literal(Tr.s("%s. It is moved to the trash; the world is not touched.", date(b)))));
 	}
 
 	private void say(String s, int color) {
@@ -245,8 +246,8 @@ public class BackupsScreen extends Screen {
 	public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float a) {
 		int x = x(), w = w();
 		Ui.round(g, x, 6, w, height - 12, 8, 0xEE0F0D16, Ui.PANEL_BORDER);
-		Ui.text(g, "World backups", x + 14, 22, Ui.BIG, true, 0xFFFFFFFF);
-		Ui.right(g, backups.size() + (backups.size() == 1 ? " backup" : " backups"), x + w - 14, 22, Ui.SMALL, false, Theme.DIM);
+		Ui.text(g, Tr.s("World backups"), x + 14, 22, Ui.BIG, true, 0xFFFFFFFF);
+		Ui.right(g, Tr.n(backups.size(), "%s backup", "%s backups"), x + w - 14, 22, Ui.SMALL, false, Theme.DIM);
 		for (int i = 0; i < Math.min(rows(), backups.size() - scroll); i++) {
 			Backup b = backups.get(scroll + i);
 			int y = 42 + i * ROW;
@@ -255,7 +256,7 @@ public class BackupsScreen extends Screen {
 			Ui.text(g, date(b), x + 20 + (w - 120) / 2, y + 10, Ui.SMALL, false, Theme.MUTED);
 		}
 		if (backups.isEmpty()) {
-			Ui.centered(g, "No backups yet. They are made after the game closes.", width / 2, 60, Ui.NORMAL, false, Theme.MUTED);
+			Ui.centered(g, Tr.s("No backups yet. They are made after the game closes."), width / 2, 60, Ui.NORMAL, false, Theme.MUTED);
 		}
 		if (!status.isEmpty()) {
 			Ui.centered(g, Ui.fit(status, w - 24, Ui.SMALL, false), width / 2, height - 32, Ui.SMALL, false, statusColor);

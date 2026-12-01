@@ -1,4 +1,5 @@
 #include "ModsCli.h"
+#include "Common.h"
 #include "Game.h"
 #include "Http.h"
 #include "Instance.h"
@@ -83,6 +84,9 @@ void saveMods(const Instance& inst)
 int ModsCli::run(const QStringList& args)
 {
     const QString cmd = args.value(0);
+    InstanceLock lock;
+    if (QStringList{"install", "remove", "enable", "disable"}.contains(cmd) && !lock.take())
+        return error("Another install is still running. Try again in a moment.");
     Instance inst = Game::obsidianInstance();
 
     if (cmd == "search") {
@@ -173,8 +177,9 @@ int ModsCli::run(const QStringList& args)
                     return error(m.name + " is needed by " + needed.join(", ") + ".");
             }
             if (cmd == "remove") {
-                if (!QFile::remove(m.path))
-                    return error("Could not delete " + m.baseName);
+                QString err;
+                if (!moveToTrash(m.path, err))
+                    return error(err);
                 inst.mods.remove(project);
                 // Mods that were only installed for it go too.
                 QJsonArray also;
@@ -184,7 +189,7 @@ int ModsCli::run(const QStringList& args)
                         if (!it->automatic || it->managed || !neededBy(inst, it.key(), false).isEmpty())
                             continue;
                         const QString jar = inst.jarOf(*it);
-                        if (!jar.isEmpty() && !QFile::remove(jar))
+                        if (!jar.isEmpty() && !moveToTrash(jar, err))
                             continue;
                         also.append(it->file);
                         inst.mods.erase(it);

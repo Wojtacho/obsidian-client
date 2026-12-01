@@ -29,6 +29,10 @@ public:
     int selected = -1;
 
     void load();
-    void save() const;
+    bool save() const;
     static QString filePath();
+    static QString backupPath(); // a second copy of the last saved state
+
+private:
+    mutable bool m_damaged = false; // the file was there but could not be read: kept aside, never overwritten
 };

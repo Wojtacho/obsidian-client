@@ -93,12 +93,19 @@ HttpResponse Http::postForm(const QUrl& url, const QList<QPair<QString, QString>
 
 // ---------------------------------------------------------------------------
 
-static bool upToDate(const DownloadTask& t)
+static std::atomic_int g_fetched{0};
+
+int Downloader::fetched()
+{
+    return g_fetched;
+}
+
+static bool upToDate(const DownloadTask& t, bool verify)
 {
     QFileInfo fi(t.path);
     if (!fi.isFile())
         return false;
-    if (t.size >= 0)
+    if (t.size >= 0 && (fi.size() != t.size || !verify || t.sha1.isEmpty()))
         return fi.size() == t.size;
     if (!t.sha1.isEmpty())
         return sha1OfFile(t.path).compare(t.sha1, Qt::CaseInsensitive) == 0;
@@ -106,15 +113,23 @@ static bool upToDate(const DownloadTask& t)
 }
 
 bool Downloader::run(const QList<DownloadTask>& input, const ProgressFn& progress, QString& error,
-                     const std::atomic_bool* cancel, int parallel)
+                     const std::atomic_bool* cancel, int parallel, bool verify)
 {
     QList<DownloadTask> todo;
     QSet<QString> seen;
+    auto cancelled = [&] { return g_cancelAll || (cancel && cancel->load()); };
+    int checked = 0;
     for (const auto& t : input) {
+        if (cancelled()) {
+            error = QStringLiteral("Cancelled");
+            return false;
+        }
+        if (verify && progress && checked++ % 50 == 0)
+            progress(checked - 1, int(input.size()));
         if (seen.contains(t.path))
             continue;
         seen.insert(t.path);
-        if (!upToDate(t))
+        if (!upToDate(t, verify))
             todo.push_back(t);
     }
 
@@ -128,7 +143,6 @@ bool Downloader::run(const QList<DownloadTask>& input, const ProgressFn& progres
     QEventLoop loop;
     int next = 0, active = 0, done = 0;
     bool failed = false;
-    auto cancelled = [&] { return g_cancelAll || (cancel && cancel->load()); };
 
     std::function<void(int, int)> start;
     auto pump = [&] {
@@ -183,6 +197,7 @@ bool Downloader::run(const QList<DownloadTask>& input, const ProgressFn& progres
                 }
             } else {
                 ++done;
+                ++g_fetched;
                 if (progress)
                     progress(done, total);
             }
@@ -191,7 +206,8 @@ bool Downloader::run(const QList<DownloadTask>& input, const ProgressFn& progres
     };
 
     pump();
-    loop.exec();
+    if (active > 0) // a quit() before exec() would be lost
+        loop.exec();
 
     if (cancelled() && !failed) {
         error = QStringLiteral("Cancelled");

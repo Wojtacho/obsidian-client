@@ -1,5 +1,6 @@
 package io.github.wojtacho.obsidian.account;
 
+import io.github.wojtacho.obsidian.ui.Tr;
 import com.mojang.authlib.minecraft.UserApiService;
 import com.mojang.authlib.services.FriendsService;
 import com.mojang.authlib.services.MinecraftServicesDiscoveryService;
@@ -48,7 +49,7 @@ public final class SessionSwitcher {
 	/** Completes on the main thread once the game uses the new account; fails with a message for the player. */
 	public static CompletableFuture<Void> switchTo(Minecraft mc, AppBridge.Session s) {
 		if (!canSwitch(mc)) {
-			return CompletableFuture.failedFuture(new IllegalStateException("Leave the world to switch accounts."));
+			return CompletableFuture.failedFuture(new IllegalStateException(Tr.s("Leave the world to switch accounts.")));
 		}
 		boolean online = s.microsoft();
 		UUID uuid = parseUuid(s.uuid());
@@ -63,7 +64,7 @@ public final class SessionSwitcher {
 			return new Object[] {api, friends};
 		}, Util.nonCriticalIoPool()).thenAcceptAsync(made -> {
 			if (!canSwitch(mc)) {
-				throw new IllegalStateException("Leave the world to switch accounts.");
+				throw new IllegalStateException(Tr.s("Leave the world to switch accounts."));
 			}
 			apply(mc, user, (UserApiService) made[0], (FriendsService) made[1]);
 		}, mc);

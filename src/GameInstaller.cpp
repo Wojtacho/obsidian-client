@@ -229,7 +229,8 @@ bool GameInstaller::download(const QString& stage, const QList<DownloadTask>& ta
         err = "Cancelled";
         return false;
     }
-    return Downloader::run(tasks, [&](int done, int total) { m_progress(stage, done, total); }, err, m_cancel);
+    const QString label = m_req.verify ? QString(stage).replace("Downloading", "Checking") : stage;
+    return Downloader::run(tasks, [&](int done, int total) { m_progress(label, done, total); }, err, m_cancel, 16, m_req.verify);
 }
 
 bool GameInstaller::resolveVersion(const QString& id, QJsonObject& out, QString& err, int depth)

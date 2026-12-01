@@ -1,5 +1,6 @@
 package io.github.wojtacho.obsidian.menu;
 
+import io.github.wojtacho.obsidian.ui.Tr;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import io.github.wojtacho.obsidian.account.AppBridge;
@@ -10,6 +11,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.ConfirmScreen;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -67,7 +70,7 @@ final class ModsTab {
 		int half = 70;
 		for (int i = 0; i < 2; i++) {
 			boolean b = i == 0;
-			add.accept(new Spot(x + 10 + i * half, y + 8, half, 16, b ? "Browse" : "Installed", () -> {
+			add.accept(new Spot(x + 10 + i * half, y + 8, half, 16, b ? Tr.s("Browse") : Tr.s("Installed"), () -> {
 				browse = b;
 				scroll = 0;
 				status = "";
@@ -81,10 +84,10 @@ final class ModsTab {
 			}));
 		}
 		if (browse) {
-			box = new EditBox(mc.font, x + 17, y + 35, w - 34 - 64, 10, Component.literal("Search Modrinth"));
+			box = new EditBox(mc.font, x + 17, y + 35, w - 34 - 64, 10, Component.literal(Tr.s("Search Modrinth")));
 			box.setBordered(false);
 			box.setMaxLength(60);
-			box.setHint(Component.literal("Search mods on Modrinth"));
+			box.setHint(Component.literal(Tr.s("Search mods on Modrinth")));
 			box.setValue(query);
 			box.setResponder(s -> {
 				query = s;
@@ -94,10 +97,10 @@ final class ModsTab {
 			if (typing) {
 				box.setFocused(true);
 			}
-			add.accept(Spot.button(x + w - 10 - 60, y + 30, 60, 18, "Search", "search", true, Ui.SMALL, () -> search(true)));
+			add.accept(Spot.button(x + w - 10 - 60, y + 30, 60, 18, Tr.s("Search"), "search", true, Ui.SMALL, () -> search(true)));
 		}
 		if (!LiveMods.waiting().isEmpty()) {
-			add.accept(Spot.button(x + w - 10 - 84, y + 8, 84, 16, "Restart now", "refresh-cw", true, Ui.SMALL, this::restart));
+			add.accept(Spot.button(x + w - 10 - 84, y + 8, 84, 16, Tr.s("Restart now"), "refresh-cw", true, Ui.SMALL, this::restart));
 		}
 		List<Mod> l = list();
 		scroll = Math.max(0, Math.min(scroll, l.size() - rows()));
@@ -115,12 +118,12 @@ final class ModsTab {
 		if (browse) {
 			boolean busy = working.contains(m.id);
 			boolean have = installedIds.contains(m.id);
-			add.accept(Spot.button(bx, by, 60, 17, busy ? "Installing…" : have ? "Installed" : "Install", have || busy ? null : "download", !have && !busy,
+			add.accept(Spot.button(bx, by, 60, 17, busy ? Tr.s("Installing…") : have ? Tr.s("Installed") : Tr.s("Install"), have || busy ? null : "download", !have && !busy,
 					Ui.SMALL, () -> install(m)).enabled(!busy && !have && AppBridge.available()));
 		} else if (!m.own) {
-			add.accept(Spot.icon(bx + 46, by + 1, 15, "trash-2", "Remove", () -> change(m, "remove", "Removed " + m.title)).enabled(AppBridge.available()));
-			add.accept(Spot.button(bx - 10, by, 50, 17, m.enabled ? "Disable" : "Enable", null, false, Ui.SMALL,
-					() -> change(m, m.enabled ? "disable" : "enable", m.title + (m.enabled ? " is off" : " is on"))));
+			add.accept(Spot.icon(bx + 46, by + 1, 15, "trash-2", Tr.s("Remove"), () -> confirmRemove(m)).enabled(AppBridge.available()));
+			add.accept(Spot.button(bx - 10, by, 50, 17, m.enabled ? Tr.s("Disable") : Tr.s("Enable"), null, false, Ui.SMALL,
+					() -> change(m, m.enabled ? "disable" : "enable", Tr.s(m.enabled ? "%s is off" : "%s is on", m.title))));
 		}
 	}
 
@@ -135,7 +138,7 @@ final class ModsTab {
 
 	private void refresh() {
 		if (!AppBridge.available()) {
-			status("The Mods tab needs the game to be started by Obsidian Client.", Theme.ERROR);
+			status(Tr.s("The Mods tab needs the game to be started by Obsidian Client."), Theme.ERROR);
 			return;
 		}
 		AppBridge.mods("installed").thenAccept(o -> later(() -> {
@@ -197,12 +200,12 @@ final class ModsTab {
 
 	private void install(Mod m) {
 		working.add(m.id);
-		status("Installing " + m.title + "…", Theme.MUTED);
+		status(Tr.s("Installing %s…", m.title), Theme.MUTED);
 		rebuild.run();
 		AppBridge.mods("install", m.id).thenAccept(o -> later(() -> {
 			working.remove(m.id);
 			if (!o.has("files")) {
-				status(m.title + ": " + str(o, "error"), Theme.ERROR);
+				status(m.title + ": " + Tr.s(str(o, "error")), Theme.ERROR);
 				return;
 			}
 			installedIds.add(m.id);
@@ -210,11 +213,21 @@ final class ModsTab {
 			o.getAsJsonArray("files").forEach(f -> files.add(f.getAsString()));
 			String why = LiveMods.load(mc, Path.of(System.getProperty("obsidian.instanceDir"), "mods"), files);
 			if (why == null) {
-				status(m.title + " is installed and running.", Theme.SUCCESS);
+				status(Tr.s("%s is installed and running.", m.title), Theme.SUCCESS);
 			} else {
-				status(m.title + " is installed. Restart to use it: " + why + ".", 0xFFFFD08A);
+				status(Tr.s("%s is installed. Restart to use it: %s.", m.title, why), 0xFFFFD08A);
 			}
 		}));
+	}
+
+	private void confirmRemove(Mod m) {
+		Screen back = mc.gui.screen();
+		mc.gui.setScreen(new ConfirmScreen(yes -> {
+			mc.gui.setScreen(back);
+			if (yes) {
+				change(m, "remove", Tr.s("Removed %s", m.title));
+			}
+		}, Component.literal(Tr.s("Remove %s?", m.title)), Component.literal(Tr.s("It is moved to the trash, with mods that only it needs."))));
 	}
 
 	private void change(Mod m, String cmd, String done) {
@@ -222,15 +235,15 @@ final class ModsTab {
 			if (o.has("ok") && o.get("ok").getAsBoolean()) {
 				LiveMods.needsRestart(m.file, done);
 				int also = o.has("also") ? o.getAsJsonArray("also").size() : 0;
-				String what = done + (also == 0 ? "" : also == 1 ? " and 1 mod only it needed" : " and " + also + " mods only it needed");
+				String what = done + (also == 0 ? "" : " " + Tr.n(also, "and %s mod only it needed", "and %s mods only it needed"));
 				if (cmd.equals("remove")) {
 					installedIds.clear(); // the next search tells again
 					results.clear();
 				}
-				status(what + ". Restart to apply.", Theme.MUTED);
+				status(what + ". " + Tr.s("Restart to apply."), Theme.MUTED);
 				refresh();
 			} else {
-				status(str(o, "error"), Theme.ERROR);
+				status(Tr.s(str(o, "error")), Theme.ERROR);
 			}
 		}));
 	}
@@ -240,7 +253,7 @@ final class ModsTab {
 			AppBridge.requestRestart();
 			mc.stop();
 		} catch (java.io.IOException e) {
-			status("Could not restart: " + e.getMessage(), Theme.ERROR);
+			status(Tr.s("Could not restart: %s", e.getMessage()), Theme.ERROR);
 		}
 	}
 
@@ -293,12 +306,12 @@ final class ModsTab {
 			int tx = x + 44, max = w - 44 - 100;
 			String title = Ui.fit(m.title, max * 2 / 3, Ui.NORMAL, true);
 			Ui.text(g, title, tx, ry + 10, Ui.NORMAL, true, m.enabled ? 0xFFFFFFFF : Theme.DIM);
-			String by = browse ? "by " + m.author + " · " + count(m.downloads) + " downloads" : m.author;
+			String by = browse ? Tr.s("by %s · %s downloads", m.author, count(m.downloads)) : m.author;
 			int ax = tx + Ui.width(title, Ui.NORMAL, true) + 6;
 			Ui.text(g, Ui.fit(by, Math.max(10, tx + max - ax), Ui.SMALL, false), ax, ry + 10, Ui.SMALL, false, Theme.DIM);
 			Ui.text(g, Ui.fit(m.text.replace('\n', ' '), max, Ui.SMALL, false), tx, ry + 23, Ui.SMALL, false, Theme.MUTED);
 			if (!browse) {
-				String tag = LiveMods.isLive(m.file) ? "Started live" : m.own ? "Obsidian Client" : "";
+				String tag = LiveMods.isLive(m.file) ? Tr.s("Started live") : m.own ? "Obsidian Client" : "";
 				if (!tag.isEmpty() && m.own) {
 					Ui.right(g, tag, x + w - 16, ry + 16, Ui.SMALL, false, Theme.ACCENT_TEXT);
 				}
@@ -306,11 +319,11 @@ final class ModsTab {
 		}
 		int cy = y + h - 11;
 		if (loading && l.isEmpty()) {
-			Ui.centered(g, "Loading…", x + w / 2, listTop() + 30, Ui.NORMAL, false, Theme.MUTED);
+			Ui.centered(g, Tr.s("Loading…"), x + w / 2, listTop() + 30, Ui.NORMAL, false, Theme.MUTED);
 		} else if (l.isEmpty()) {
-			Ui.centered(g, browse ? "No mods found" : "No mods installed", x + w / 2, listTop() + 30, Ui.NORMAL, false, Theme.MUTED);
+			Ui.centered(g, browse ? Tr.s("No mods found") : Tr.s("No mods installed"), x + w / 2, listTop() + 30, Ui.NORMAL, false, Theme.MUTED);
 		}
-		String range = l.isEmpty() ? "" : (scroll + 1) + "–" + Math.min(l.size(), scroll + rows()) + " of " + (browse ? String.format(Locale.ROOT, "%,d", total) : l.size());
+		String range = l.isEmpty() ? "" : (scroll + 1) + "–" + Math.min(l.size(), scroll + rows()) + Tr.s(" of ") + (browse ? String.format(Locale.ROOT, "%,d", total) : l.size());
 		Ui.right(g, range, x + w - 12, cy, Ui.SMALL, false, Theme.DIM);
 		Ui.text(g, Ui.fit(status, w - 30 - Ui.width(range, Ui.SMALL, false), Ui.SMALL, false), x + 12, cy, Ui.SMALL, false, statusColor);
 	}

@@ -71,7 +71,8 @@ int Accounts::cli(const QStringList& args)
             if (store.selected < 0 && !store.accounts.isEmpty())
                 store.selected = 0;
         }
-        store.save();
+        if (!store.save())
+            return error("The accounts could not be saved.");
         emitJson({{"ok", true}});
         return 0;
     }
@@ -99,7 +100,8 @@ int Accounts::cli(const QStringList& args)
                 store.accounts[j] = a;
         }
         store.selected = indexOf(store, a.uuid);
-        store.save();
+        if (!store.save())
+            return error("The accounts could not be saved.");
         emitJson({{"ok", true},
                   {"session",
                    QJsonObject{{"type", a.type},
@@ -121,7 +123,8 @@ int Accounts::cli(const QStringList& args)
             i = int(store.accounts.size()) - 1;
         }
         store.selected = i;
-        store.save();
+        if (!store.save())
+            return error("The accounts could not be saved.");
         emitJson({{"ok", true}, {"account", publicJson(a)}});
         return 0;
     }
@@ -178,7 +181,8 @@ int Accounts::cli(const QStringList& args)
             store.accounts[i] = a;
         }
         store.selected = i;
-        store.save();
+        if (!store.save())
+            return error("The accounts could not be saved.");
         emitJson({{"event", "done"}, {"account", publicJson(a)}});
         return 0;
     }

@@ -9,6 +9,7 @@ import java.io.Reader;
 import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 
 /** Settings stored in config/obsidiancore.json. Missing or invalid values fall back to the defaults. */
 public final class ObsidianConfig {
@@ -74,6 +75,15 @@ public final class ObsidianConfig {
 				c = GSON.fromJson(r, ObsidianConfig.class);
 			} catch (Exception e) {
 				ObsidianCore.LOG.warn("Could not read {}, using defaults: {}", file, e.toString());
+				try { // the file is kept: one typo must not cost all settings
+					Files.move(file, file.resolveSibling(file.getFileName().toString().replace(".json", "") + "-unreadable.json"),
+							StandardCopyOption.REPLACE_EXISTING);
+				} catch (IOException kept) {
+					ObsidianCore.LOG.warn("Could not keep {}: {}", file, kept.toString());
+					c = new ObsidianConfig();
+					c.apply();
+					return c; // and it is not overwritten now
+				}
 			}
 		}
 		if (c == null) {
@@ -97,9 +107,11 @@ public final class ObsidianConfig {
 		Path file = file();
 		try {
 			Files.createDirectories(file.getParent());
-			try (Writer w = Files.newBufferedWriter(file)) {
+			Path tmp = file.resolveSibling(file.getFileName() + ".tmp"); // a crash while writing leaves the old file
+			try (Writer w = Files.newBufferedWriter(tmp)) {
 				GSON.toJson(this, w);
 			}
+			Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 		} catch (IOException e) {
 			ObsidianCore.LOG.warn("Could not write {}: {}", file, e.toString());
 		}

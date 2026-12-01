@@ -7,6 +7,7 @@
 #include "Worlds.h"
 
 #include <QApplication>
+#include <QCloseEvent>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -34,6 +35,7 @@
 #include <QJsonDocument>
 #include <atomic>
 #include <cstdio>
+#include <functional>
 #include <zip.h>
 
 namespace {
@@ -139,7 +141,7 @@ void fillAccount(LaunchCommand& cmd, const Account& a)
 // Java 25 AOT cache: the first start records which classes the game loads (that start is
 // slower), the cache is built after the game closes, and later starts open the window ~1.2 s sooner.
 
-enum class Aot { None, Use, Record };
+enum class Aot { None, Use, Record, Pending }; // Pending: recorded, but building it was interrupted
 
 int mainClassIndex(const LaunchCommand& cmd)
 {
@@ -173,13 +175,16 @@ Aot applyAot(const Instance& inst, LaunchCommand& cmd)
         cmd.args.prepend("-XX:AOTCache=" + base + ".aot");
         return Aot::Use;
     }
+    if (QFileInfo(base + ".aotconf").size() > 0)
+        return Aot::Pending; // built after this game closes
     QDir().mkpath(QFileInfo(base).path());
     cmd.args.prepend("-XX:AOTConfiguration=" + base + ".aotconf");
     cmd.args.prepend("-XX:AOTMode=record");
     return Aot::Record;
 }
 
-void buildAotCache(const Instance& inst, const LaunchCommand& plain)
+// Blocking (about 15 s). When it is stopped, what was recorded is kept for the next try.
+void buildAotCache(const Instance& inst, const LaunchCommand& plain, const std::atomic_bool& stop)
 {
     const QString base = aotBase(inst, plain);
     const QString conf = base + ".aotconf";
@@ -198,7 +203,20 @@ void buildAotCache(const Instance& inst, const LaunchCommand& plain)
     p.setStandardOutputFile(QProcess::nullDevice());
     p.setStandardErrorFile(QProcess::nullDevice());
     p.start(plain.program, args);
-    const bool ok = p.waitForFinished(10 * 60 * 1000) && p.exitCode() == 0 && QFileInfo(base + ".aot").size() > 0;
+    QElapsedTimer clock;
+    clock.start();
+    while (p.state() != QProcess::NotRunning && !p.waitForFinished(50)) {
+        if (!stop && clock.elapsed() < 10 * 60 * 1000)
+            continue;
+        p.kill();
+        p.waitForFinished(5000);
+        if (stop) {
+            QFile::remove(base + ".aot");
+            return;
+        }
+    }
+    const bool ok = p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0
+                    && QFileInfo(base + ".aot").size() > 0;
     QFile::remove(conf);
     if (!ok) {
         QFile::remove(base + ".aot");
@@ -218,7 +236,7 @@ public:
     {
         setWindowTitle("Obsidian Client");
         setWindowIcon(QIcon(Game::logo(64)));
-        setFixedSize(420, 150);
+        setFixedSize(420, 180);
         QPalette pal;
         pal.setColor(QPalette::Window, QColor("#0c0a10"));
         pal.setColor(QPalette::WindowText, QColor("#ece8f5"));
@@ -232,6 +250,8 @@ public:
         f.setBold(true);
         title->setFont(f);
         m_stage = new QLabel("Preparing…");
+        auto* cancel = new QPushButton("Cancel");
+        connect(cancel, &QPushButton::clicked, this, &QWidget::close);
         m_bar = new QProgressBar;
         m_bar->setTextVisible(false);
         m_bar->setFixedHeight(8);
@@ -240,12 +260,23 @@ public:
         lay->addWidget(title);
         lay->addWidget(m_stage);
         lay->addWidget(m_bar);
+        lay->addWidget(cancel, 0, Qt::AlignRight);
     }
     void progress(const QString& stage, int done, int total)
     {
         m_stage->setText(total > 0 ? QStringLiteral("%1  (%2 / %3)").arg(stage).arg(done).arg(total) : stage);
         m_bar->setRange(0, qMax(0, total));
         m_bar->setValue(done);
+    }
+
+    std::function<void()> onCancel;
+
+protected:
+    void closeEvent(QCloseEvent* e) override
+    {
+        if (onCancel)
+            onCancel();
+        QWidget::closeEvent(e);
     }
 
 private:
@@ -401,7 +432,7 @@ void prepareEarlyWindow(LaunchCommand& cmd)
 
 class Runner : public QObject {
 public:
-    int exec()
+    int exec(bool repair)
     {
         m_settings.load();
         m_inst = Game::obsidianInstance();
@@ -413,14 +444,25 @@ public:
             return 0;
 
         QDir().mkpath(m_inst.dir + "/.obsidian");
+        if (repair)
+            askForRepair();
         QTimer::singleShot(0, this, [this] { startWhenFree(); });
         return QCoreApplication::exec();
     }
 
 private:
+    void askForRepair() const
+    {
+        QFile f(Game::repairRequestFile(m_inst));
+        if (!f.open(QIODevice::WriteOnly))
+            fprintf(stderr, "Could not write %s\n", qPrintable(f.fileName()));
+    }
+
     void start()
     {
         trace("start");
+        m_cancelled = false;
+        QFile::remove(tokenFile()); // from a start that was cut off
         AccountStore accounts;
         accounts.load();
         if (accounts.selected < 0 || accounts.selected >= accounts.accounts.size()) {
@@ -467,43 +509,105 @@ private:
                 fprintf(stderr, "Obsidian Core: %s\n", qPrintable(err));
 
             LaunchCommand cmd;
-            if (!loadCommand(i, settings, cmd)) {
-                LaunchRequest req;
-                req.rootDir = settings.gameDir;
-                req.gameDir = i.dir;
-                req.javaPath = settings.javaPath;
-                req.memoryMb = settings.memoryMb;
-                req.extraJvmArgs = settings.extraJvmArgs;
-                req.account = a;
-                req.versionId = i.mcVersion;
-                auto progress = [this](const QString& s, int d, int t) {
-                    runOnMain([this, s, d, t] { showProgress(s, d, t); });
-                };
-                progress("Installing Fabric", 0, 0);
-                if (!Fabric::ensureProfile(req.rootDir, i, false, req.versionId, err))
-                    return fail(err);
-                bool haveSet = false;
-                for (const auto& t : i.mods)
-                    haveSet = haveSet || (t.managed && t.file != kCoreFile);
-                if (!haveSet) {
-                    progress("Installing optimization mods", 0, 0);
-                    if (!Modrinth::syncObsidianMods(i, [](const QString&) {}, err, nullptr))
-                        return fail(err);
+            const bool repair = QFile::remove(Game::repairRequestFile(i));
+            bool ready = loadCommand(i, settings, cmd);
+            QString repairError;
+            if (!ready || repair) {
+                const int before = Downloader::fetched();
+                LaunchCommand fresh;
+                ready = prepare(i, settings, a, repair, fresh, err);
+                if (ready)
+                    cmd = fresh;
+                if (repair) {
+                    writeJsonFile(i.dir + "/.obsidian/repair-status.json",
+                                  {{"time", double(QDateTime::currentSecsSinceEpoch())},
+                                   {"files", Downloader::fetched() - before},
+                                   {"error", err}});
+                    if (!ready && !m_cancelled && !err.isEmpty() && loadCommand(i, settings, cmd)) {
+                        repairError = err; // offline, perhaps: what is there can still be played
+                        ready = true;
+                    }
                 }
-                GameInstaller installer(req, [](const QString&) {}, progress, nullptr);
-                if (!installer.prepare(cmd, err))
+                if (!ready)
                     return fail(err);
-                saveCommand(i, settings, cmd);
             }
-            runOnMain([this, cmd, a, i, accountError, signIn] { launch(cmd, a, i, accountError, signIn); });
+            runOnMain([this, cmd, a, i, accountError, signIn, repairError] {
+                if (!repairError.isEmpty() && !m_cancelled)
+                    showError("The repair could not be finished:\n\n" + repairError);
+                launch(cmd, a, i, accountError, signIn);
+            });
         });
+    }
+
+    // Downloads what is missing (repair: also what is damaged) and makes the command line. Off the GUI thread.
+    bool prepare(Instance& i, const LauncherSettings& settings, const Account& a, bool repair, LaunchCommand& cmd, QString& err)
+    {
+        LaunchRequest req;
+        req.rootDir = settings.gameDir;
+        req.gameDir = i.dir;
+        req.javaPath = settings.javaPath;
+        req.memoryMb = settings.memoryMb;
+        req.extraJvmArgs = settings.extraJvmArgs;
+        req.account = a;
+        req.versionId = i.mcVersion;
+        req.verify = repair;
+        auto progress = [this](const QString& s, int d, int t) {
+            runOnMain([this, s, d, t] { showProgress(s, d, t); });
+        };
+        progress("Installing Fabric", 0, 0);
+        if (!Fabric::ensureProfile(req.rootDir, i, false, req.versionId, err))
+            return false;
+        bool haveSet = false;
+        for (const auto& t : std::as_const(i.mods))
+            haveSet = haveSet || (t.managed && t.file != kCoreFile);
+        if (!haveSet) {
+            progress("Installing optimization mods", 0, 0);
+            if (!Modrinth::syncObsidianMods(i, [](const QString&) {}, err, &m_cancelled))
+                return false;
+        }
+        GameInstaller installer(req, [](const QString&) {}, progress, &m_cancelled);
+        if (!installer.prepare(cmd, err))
+            return false;
+        saveCommand(i, settings, cmd);
+        if (repair) { // made from the files; made again by the next starts
+            QDir(i.dir + "/.obsidian/class-cache").removeRecursively();
+            QDir(i.dir + "/.obsidian-aot").removeRecursively();
+            return Modrinth::repair(i, [&](int d, int t) { progress("Checking mods", d, t); }, err, &m_cancelled);
+        }
+        return true;
+    }
+
+    QString tokenFile() const { return m_inst.dir + "/.obsidian/start.args"; }
+
+    // The game's arguments contain the account's token, and every program can read a command line. Java reads
+    // them from a file that only this user can open, and that is deleted right after.
+    bool hideGameArgs(LaunchCommand& cmd, QString& err)
+    {
+        const int main = mainClassIndex(cmd);
+        if (main < 0)
+            return true;
+        QSaveFile f(tokenFile());
+        const QByteArray data = Game::javaArgFile(cmd.args.mid(main));
+        if (!f.open(QIODevice::WriteOnly) || !f.setPermissions(QFile::ReadOwner | QFile::WriteOwner)
+            || f.write(data) != data.size() || !f.commit()) {
+            err = "Could not write " + tokenFile();
+            return false;
+        }
+        cmd.args = cmd.args.mid(0, main) << "@" + tokenFile();
+        return true;
     }
 
     void showProgress(const QString& stage, int done, int total)
     {
         // Only real downloads get a window; quick checks stay invisible.
+        if (m_cancelled)
+            return;
         if (!m_window && total > 0 && done < total) {
             m_window = new DownloadWindow;
+            m_window->onCancel = [this] {
+                m_cancelled = true;
+                Http::cancelAll();
+            };
             m_window->show();
         }
         if (m_window)
@@ -515,6 +619,10 @@ private:
         runOnMain([this, err] {
             delete m_window;
             m_window = nullptr;
+            if (m_cancelled) {
+                QCoreApplication::exit(0);
+                return;
+            }
             showError("Minecraft could not be started:\n\n" + err);
             QCoreApplication::exit(1);
         });
@@ -524,6 +632,10 @@ private:
     {
         delete m_window;
         m_window = nullptr;
+        if (m_cancelled) { // in the last moment
+            QCoreApplication::exit(0);
+            return;
+        }
 
         // Save mods/loader changes made while preparing.
         InstanceManager mgr;
@@ -551,6 +663,12 @@ private:
         m_plain = cmd;
         m_aot = applyAot(m_inst, cmd);
         QFile::remove(m_inst.dir + kRestartFlag);
+        QString argError;
+        if (!hideGameArgs(cmd, argError)) {
+            showError("Minecraft could not be started:\n\n" + argError);
+            QCoreApplication::exit(1);
+            return;
+        }
 
         m_proc = new QProcess(this);
         m_proc->setProgram(cmd.program);
@@ -566,6 +684,7 @@ private:
         connect(m_proc, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) { finished(code, status); });
         connect(m_proc, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
             if (e == QProcess::FailedToStart) {
+                QFile::remove(tokenFile());
                 showError("Java could not be started: " + m_proc->errorString());
                 QCoreApplication::exit(1);
             }
@@ -573,6 +692,8 @@ private:
         m_clock.start();
         m_proc->start();
         trace("java started");
+        // Java reads it in its first milliseconds; the wait is for a computer that is very busy.
+        QTimer::singleShot(10000, m_proc, [this] { QFile::remove(tokenFile()); });
     }
 
     // Minecraft reached its menu (Obsidian Core leaves a mark).
@@ -595,6 +716,7 @@ private:
         const qint64 secs = m_clock.elapsed() / 1000;
         m_proc->deleteLater();
         m_proc = nullptr;
+        QFile::remove(tokenFile());
 
         InstanceManager mgr;
         mgr.setBaseDir(LauncherSettings::instancesDir());
@@ -611,17 +733,15 @@ private:
             ModUpdates::confirm(m_inst);
             writeJsonFile(lastGoodFile(), {{"jars", QJsonArray::fromStringList(m_launchJars)}});
         }
-        if (QFile::remove(m_inst.dir + kRestartFlag)) { // new mods need a restart
+        if (QFile::remove(m_inst.dir + kRestartFlag)) { // new mods or settings need a restart
+            m_settings.load();
             start();
             return;
         }
-        if (m_aot == Aot::Record)
-            buildAotCache(m_inst, m_plain); // ~15 s, nothing on screen
-
         // 130/143 (or SIGINT/SIGTERM): the game was told to close (Ctrl+C, shutdown, logout), not a crash.
         const bool askedToClose = status == QProcess::CrashExit ? code == 2 || code == 15 : code == 130 || code == 143;
         const bool crashed = (code != 0 || status == QProcess::CrashExit) && !askedToClose;
-        if (crashed && (ready ? crashDialog(code, status) : startFailed(code, status))) {
+        if (crashed && (ready ? crashDialog(code, status, false) : startFailed(code, status))) {
             m_settings.load();
             start();
             return;
@@ -665,7 +785,7 @@ private:
                 }
             return box.clickedButton() == off || box.clickedButton() == again;
         }
-        return crashDialog(code, status);
+        return crashDialog(code, status, true);
     }
 
     static bool ask(const QString& text, const QString& more)
@@ -724,7 +844,7 @@ private:
         return logTail(m_inst, 12);
     }
 
-    bool crashDialog(int code, QProcess::ExitStatus status)
+    bool crashDialog(int code, QProcess::ExitStatus status, bool offerRepair)
     {
         QMessageBox box(QMessageBox::Warning, "Obsidian Client", "Minecraft crashed.");
         const QString report = crashFile();
@@ -735,6 +855,7 @@ private:
                                + "\n" + file);
         auto* again = box.addButton("Start again", QMessageBox::AcceptRole);
         auto* open = box.addButton(report.isEmpty() ? "Open log" : "Open report", QMessageBox::ActionRole);
+        auto* repair = offerRepair ? box.addButton("Repair and start", QMessageBox::ActionRole) : nullptr;
         box.addButton(QMessageBox::Close);
         for (;;) {
             box.exec();
@@ -742,7 +863,19 @@ private:
                 break;
             QDesktopServices::openUrl(QUrl::fromLocalFile(file));
         }
+        if (repair && box.clickedButton() == repair) {
+            askForRepair();
+            return true;
+        }
         return box.clickedButton() == again;
+    }
+
+    // What piles up: unpacked live mods (only used while the game runs) and old crash reports.
+    static void cleanUp(const Instance& inst)
+    {
+        QDir(inst.dir + "/.obsidian/live-mods").removeRecursively();
+        Game::removeOldReports(inst.dir + "/crash-reports", "crash-*.txt");
+        Game::removeOldReports(inst.dir, "hs_err_pid*.log");
     }
 
     // Back up worlds and check for Fabric and mod updates now, while nobody is waiting; they apply next start.
@@ -769,8 +902,13 @@ private:
         m_settings.load(); // may have been changed in the game
         Instance inst = m_inst;
         const LauncherSettings settings = m_settings;
-        runInBackground([this, inst, settings]() mutable {
+        const LaunchCommand plain = m_plain;
+        const bool buildAot = m_aot == Aot::Record || m_aot == Aot::Pending;
+        runInBackground([this, inst, settings, plain, buildAot]() mutable {
             QString err;
+            cleanUp(inst);
+            if (buildAot && !m_stop)
+                buildAotCache(inst, plain, m_stop);
             Worlds::backUp(inst, settings.worldBackups, false, err, &m_stop);
             if (settings.autoUpdate && !m_stop) {
                 QString e;
@@ -816,16 +954,40 @@ private:
     QStringList m_launchJars;
     std::unique_ptr<QLockFile> m_updateLock;
     std::atomic_bool m_stop{false};
+    std::atomic_bool m_cancelled{false}; // the player closed the download window
 };
 
 } // namespace
 
 // ------------------------------------------------------------------------- public
 
-int Game::run()
+int Game::run(bool repair)
 {
     Runner r;
-    return r.exec();
+    return r.exec(repair);
+}
+
+QString Game::repairRequestFile(const Instance& inst)
+{
+    return inst.dir + "/.obsidian/repair-request";
+}
+
+QByteArray Game::javaArgFile(const QStringList& args)
+{
+    QByteArray out;
+    for (QString a : args) {
+        a.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "\\r");
+        out += '"' + a.toUtf8() + "\"\n";
+    }
+    return out;
+}
+
+void Game::removeOldReports(const QString& dir, const QString& pattern)
+{
+    const QFileInfoList l = QDir(dir).entryInfoList({pattern}, QDir::Files, QDir::Time); // newest first
+    for (int i = 10; i < l.size(); ++i)
+        if (l[i].lastModified().daysTo(QDateTime::currentDateTime()) > 30)
+            QFile::remove(l[i].filePath());
 }
 
 Instance Game::obsidianInstance()

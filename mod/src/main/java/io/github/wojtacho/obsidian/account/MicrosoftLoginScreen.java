@@ -1,5 +1,6 @@
 package io.github.wojtacho.obsidian.account;
 
+import io.github.wojtacho.obsidian.ui.Tr;
 import com.google.gson.JsonObject;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
@@ -15,25 +16,25 @@ public class MicrosoftLoginScreen extends Screen {
 	private Process process;
 	private String code;
 	private String url;
-	private String status = "Asking Microsoft for a sign-in code…";
+	private String status = Tr.s("Asking Microsoft for a sign-in code…");
 	private Button openButton;
 	private Button copyButton;
 
 	public MicrosoftLoginScreen(Screen parent) {
-		super(Component.literal("Sign in with Microsoft"));
+		super(Component.literal(Tr.s("Sign in with Microsoft")));
 		this.parent = parent;
 	}
 
 	@Override
 	protected void init() {
 		int cx = width / 2;
-		openButton = addRenderableWidget(Button.builder(Component.literal("Open sign-in page"),
+		openButton = addRenderableWidget(Button.builder(Component.literal(Tr.s("Open sign-in page")),
 				b -> ConfirmLinkScreen.confirmLinkNow(this, URI.create(url))).bounds(cx - 150, height / 2 + 20, 146, 20).build());
-		copyButton = addRenderableWidget(Button.builder(Component.literal("Copy code"),
+		copyButton = addRenderableWidget(Button.builder(Component.literal(Tr.s("Copy code")),
 				b -> minecraft.keyboardHandler.setClipboard(code)).bounds(cx + 4, height / 2 + 20, 146, 20).build());
-		addRenderableWidget(Button.builder(Component.literal("Change app ID"),
+		addRenderableWidget(Button.builder(Component.literal(Tr.s("Change app ID")),
 				b -> minecraft.gui.setScreen(new MicrosoftSetupScreen(parent, true))).bounds(cx - 150, height - 30, 146, 20).build());
-		addRenderableWidget(Button.builder(Component.literal("Cancel"), b -> onClose())
+		addRenderableWidget(Button.builder(Component.literal(Tr.s("Cancel")), b -> onClose())
 				.bounds(cx + 4, height - 30, 146, 20).build());
 		updateButtons();
 
@@ -41,7 +42,7 @@ public class MicrosoftLoginScreen extends Screen {
 			try {
 				process = AppBridge.microsoftLogin(e -> minecraft.execute(() -> handle(e)));
 			} catch (Exception e) {
-				status = "Could not start the sign-in: " + e.getMessage();
+				status = Tr.s("Could not start the sign-in: %s", e.getMessage());
 			}
 		}
 	}
@@ -52,7 +53,7 @@ public class MicrosoftLoginScreen extends Screen {
 			case "code" -> {
 				code = e.get("code").getAsString();
 				url = e.get("url").getAsString();
-				status = "Open the page, enter the code and sign in. This screen continues by itself.";
+				status = Tr.s("Open the page, enter the code and sign in. This screen continues by itself.");
 			}
 			case "done" -> {
 				AppBridge.AccountInfo a = AppBridge.info(e.getAsJsonObject("account"));
@@ -64,7 +65,7 @@ public class MicrosoftLoginScreen extends Screen {
 				return;
 			}
 			default -> status = e.has("message") ? e.get("message").getAsString()
-					: e.has("error") ? e.get("error").getAsString() : "Sign-in failed.";
+					: e.has("error") ? e.get("error").getAsString() : Tr.s("Sign-in failed.");
 		}
 		updateButtons();
 	}

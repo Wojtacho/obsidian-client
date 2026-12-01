@@ -1,6 +1,7 @@
 package io.github.wojtacho.obsidian.fps;
 
 import com.mojang.blaze3d.systems.TimerQuery;
+import io.github.wojtacho.obsidian.ObsidianConfig;
 import net.minecraft.client.Minecraft;
 
 /**
@@ -43,8 +44,6 @@ public final class FrameCost {
 			if (now - since > 500_000_000L && frames > 0) {
 				update(now);
 			}
-		} else {
-			GpuClock.start();
 		}
 		frameStart = now;
 		waited = 0;
@@ -54,6 +53,9 @@ public final class FrameCost {
 	private static void update(long now) {
 		double cpu = sumCpu / (double) frames + PRESENT_NS, real = sumFrame / (double) frames;
 		double g = gpuFrames > 0 ? sumGpu / (double) gpuFrames : 0;
+		Minecraft mc = Minecraft.getInstance();
+		// Without a limit the drawn FPS are shown, and in menus nothing is.
+		GpuClock.want(ObsidianConfig.get().fpsCounter && mc.level != null && limited());
 		int clock = GpuClock.average();
 		double full = GpuClock.max() * BOOST;
 		if (clock > 0 && full > clock) {

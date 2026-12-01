@@ -4,6 +4,7 @@
 #include <QImage>
 #include <QJsonObject>
 #include <QList>
+#include <QLockFile>
 #include <QString>
 #include <QStringList>
 
@@ -61,6 +62,17 @@ struct ModFile {
     QString modId, name, version, description, authors;
     QImage icon;
     bool managed = false;    // filled by the caller from Instance::mods
+};
+
+// Held while a command changes the instance's mods or packs, so commands that run at the same time don't
+// overwrite each other's changes. Read the instance after taking it.
+class InstanceLock {
+public:
+    InstanceLock();
+    bool take(int waitMs = 5 * 60 * 1000);
+
+private:
+    QLockFile m_lock;
 };
 
 class InstanceManager {

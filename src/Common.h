@@ -14,4 +14,7 @@ QString sha1Hex(const QByteArray& data);
 QString sha1OfFile(const QString& path);
 
 QJsonObject readJsonFile(const QString& path, bool* ok = nullptr);
+// Moves a file or folder to the desktop's trash.
+bool moveToTrash(const QString& path, QString& err);
+
 bool writeJsonFile(const QString& path, const QJsonObject& obj);

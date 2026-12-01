@@ -1,5 +1,6 @@
 package io.github.wojtacho.obsidian.menu;
 
+import io.github.wojtacho.obsidian.ui.Tr;
 import io.github.wojtacho.obsidian.ObsidianCore;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.api.EnvType;
@@ -92,7 +93,7 @@ public final class LiveMods {
 			return waiting(files, e.getMessage());
 		} catch (Throwable t) {
 			ObsidianCore.LOG.warn("Could not start {} without a restart", files, t);
-			return waiting(files, "it could not start while the game is running");
+			return waiting(files, Tr.s("it could not start while the game is running"));
 		}
 	}
 
@@ -110,7 +111,7 @@ public final class LiveMods {
 		try (ZipFile zip = new ZipFile(jar.toFile())) {
 			var entry = zip.getEntry("fabric.mod.json");
 			if (entry == null) {
-				throw new NeedsRestart("it isn't a plain Fabric mod");
+				throw new NeedsRestart(Tr.s("it isn't a plain Fabric mod"));
 			}
 			try (InputStream in = zip.getInputStream(entry)) {
 				meta = ModMetadataParser.parseMetadata(in, jar.toString(), List.of(), new VersionOverrides(),
@@ -123,7 +124,7 @@ public final class LiveMods {
 			for (var n : meta.getJars()) {
 				var ne = zip.getEntry(n.getFile());
 				if (ne == null) {
-					throw new NeedsRestart("a packed library is missing");
+					throw new NeedsRestart(Tr.s("a packed library is missing"));
 				}
 				String base = n.getFile().substring(n.getFile().lastIndexOf('/') + 1);
 				Path target = dir.resolve(meta.getId() + "-" + base);
@@ -147,22 +148,22 @@ public final class LiveMods {
 
 	private static void check(LoaderModMetadata m, Set<String> together) throws NeedsRestart {
 		if (!m.loadsInEnvironment(EnvType.CLIENT)) {
-			throw new NeedsRestart(m.getName() + " is for servers");
+			throw new NeedsRestart(Tr.s("%s is for servers", m.getName()));
 		}
 		if (!m.getMixinConfigs(EnvType.CLIENT).isEmpty() || m.getClassTweaker() != null) {
-			throw new NeedsRestart(m.getName() + " changes Minecraft's code");
+			throw new NeedsRestart(Tr.s("%s changes Minecraft's code", m.getName()));
 		}
 		if (!m.getEntrypoints("preLaunch").isEmpty() || !m.getLanguageAdapterDefinitions().isEmpty() || !m.getOldInitializers().isEmpty()) {
-			throw new NeedsRestart(m.getName() + " must start before Minecraft");
+			throw new NeedsRestart(Tr.s("%s must start before Minecraft", m.getName()));
 		}
 		for (ModDependency d : m.getDependencies()) {
 			var mod = FabricLoader.getInstance().getModContainer(d.getModId());
 			if (d.getKind() == ModDependency.Kind.DEPENDS) {
 				if (mod.isPresent() ? !d.matches(mod.get().getMetadata().getVersion()) : !together.contains(d.getModId())) {
-					throw new NeedsRestart(m.getName() + " needs " + d.getModId());
+					throw new NeedsRestart(Tr.s("%s needs %s", m.getName(), d.getModId()));
 				}
 			} else if (d.getKind() == ModDependency.Kind.BREAKS && mod.isPresent() && d.matches(mod.get().getMetadata().getVersion())) {
-				throw new NeedsRestart(m.getName() + " doesn't work with " + mod.get().getMetadata().getName());
+				throw new NeedsRestart(Tr.s("%s doesn't work with %s", m.getName(), mod.get().getMetadata().getName()));
 			}
 		}
 	}
@@ -182,7 +183,7 @@ public final class LiveMods {
 			for (String key : p.meta.getEntrypointKeys()) {
 				for (EntrypointMetadata e : p.meta.getEntrypoints(key)) {
 					if (!adapters.containsKey(e.getAdapter())) {
-						throw new NeedsRestart(p.meta.getName() + " needs the language adapter " + e.getAdapter());
+						throw new NeedsRestart(Tr.s("%s needs the language adapter %s", p.meta.getName(), e.getAdapter()));
 					}
 				}
 			}

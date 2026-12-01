@@ -3,6 +3,7 @@ package io.github.wojtacho.obsidian.account;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import io.github.wojtacho.obsidian.ui.Tr;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -13,6 +14,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 
 /**
@@ -52,6 +55,9 @@ public final class AppBridge {
 	public static CompletableFuture<AccountList> list() {
 		return CompletableFuture.supplyAsync(() -> {
 			JsonObject o = runOnce("list");
+			if (!o.has("accounts")) {
+				throw new IllegalStateException(error(o));
+			}
 			List<AccountInfo> out = new ArrayList<>();
 			if (o.has("accounts")) {
 				for (JsonElement e : o.getAsJsonArray("accounts")) {
@@ -67,7 +73,7 @@ public final class AppBridge {
 		return CompletableFuture.supplyAsync(() -> {
 			JsonObject o = runOnce(args);
 			return o.has("ok") && o.get("ok").getAsBoolean() ? null
-					: (o.has("error") ? o.get("error").getAsString() : "Unknown error");
+					: error(o);
 		});
 	}
 
@@ -87,7 +93,7 @@ public final class AppBridge {
 		return CompletableFuture.supplyAsync(() -> {
 			JsonObject o = runOnce("session", uuid);
 			if (!o.has("session")) {
-				throw new IllegalStateException(o.has("error") ? o.get("error").getAsString() : "Unknown error");
+				throw new IllegalStateException(error(o));
 			}
 			JsonObject s = o.getAsJsonObject("session");
 			return new Session(str(s, "type"), str(s, "username"), str(s, "uuid"), str(s, "accessToken"), str(s, "xuid"));
@@ -133,7 +139,7 @@ public final class AppBridge {
 		cmd.add(System.getProperty("obsidian.app"));
 		cmd.add(mode);
 		cmd.addAll(List.of(args));
-		return new ProcessBuilder(cmd).redirectErrorStream(true).start();
+		return new ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.DISCARD).start(); // only answers on stdout
 	}
 
 	/** Runs a command of the Mods tab ({@code ObsidianClient --mods ...}); its JSON answer, with "error" on failure. */
@@ -148,7 +154,7 @@ public final class AppBridge {
 
 	/** "" when the app did what it was asked, otherwise its message. */
 	public static String error(JsonObject o) {
-		return o.has("ok") && o.get("ok").getAsBoolean() ? "" : o.has("error") ? str(o, "error") : "Unknown error";
+		return o.has("ok") && o.get("ok").getAsBoolean() ? "" : Tr.s(o.has("error") ? str(o, "error") : "Unknown error");
 	}
 
 	/** Tells the app that this start worked (otherwise it undoes the last mod update). */
@@ -177,18 +183,47 @@ public final class AppBridge {
 		return runOnce("--account", args);
 	}
 
+	/** Longest wait for an answer. Downloads may take long; everything else is a few requests at most. */
+	private static long seconds(String[] args) {
+		return args.length > 0 && args[0].equals("install") ? 15 * 60 : 150;
+	}
+
 	private static JsonObject runOnce(String mode, String[] args) {
+		return runOnce(mode, args, seconds(args));
+	}
+
+	private static JsonObject runOnce(String mode, String[] args, long seconds) {
 		try {
-			Process p = startApp(mode, args);
-			String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
-			p.waitFor();
-			String last = out.isEmpty() ? "{}" : out.substring(out.lastIndexOf('\n') + 1);
-			return JsonParser.parseString(last).getAsJsonObject();
+			return answer(startApp(mode, args), seconds);
 		} catch (Exception e) {
 			JsonObject o = new JsonObject();
 			o.addProperty("ok", false);
-			o.addProperty("error", "Obsidian Client did not answer: " + e.getMessage());
+			o.addProperty("error", Tr.s("Obsidian Client did not answer: %s", e.getMessage()));
 			return o;
+		}
+	}
+
+	/** The last line a program prints, as JSON. It is ended when it takes too long. */
+	public static JsonObject answer(Process p, long seconds) throws Exception {
+		CompletableFuture<String> read = new CompletableFuture<>();
+		Thread t = new Thread(() -> {
+			try {
+				read.complete(new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim());
+			} catch (IOException e) {
+				read.completeExceptionally(e);
+			}
+		}, "Obsidian app answer");
+		t.setDaemon(true);
+		t.start();
+		try {
+			String out = read.get(seconds, TimeUnit.SECONDS);
+			if (out.isEmpty()) {
+				throw new IOException(Tr.s("no answer"));
+			}
+			return JsonParser.parseString(out.substring(out.lastIndexOf('\n') + 1)).getAsJsonObject();
+		} catch (TimeoutException e) {
+			p.destroy();
+			throw new IOException(Tr.s("it took too long"));
 		}
 	}
 }
